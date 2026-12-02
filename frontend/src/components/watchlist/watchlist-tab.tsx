@@ -173,7 +173,7 @@ export function WatchlistTab({ active }: WatchlistTabProps) {
       {error && <p className="text-xs text-destructive">{error}</p>}
       {notice && !error && <p className="text-xs text-muted-foreground">{notice}</p>}
       <p className="text-xs text-muted-foreground">
-        Every row has two base ranges from past years: its daily change, judged on today's move since the previous settle (the number in brackets beside the live price), and its price level, judged on the live price. A row turns red when it leaves either one, and the range that was broken is marked ▲ or ▼. Spreads and flies are priced from the 1-month spread quotes; a row is left unjudged if the quotes behind it are wider than 15 ticks in total.
+        Every row has two base ranges from past years: its daily change, judged on today's move since the previous settle (the number in brackets beside the live price), and its price level, judged on the live price. A row turns red when it leaves either one, and the range that was broken is marked ▲ or ▼. Spreads and flies are priced from the calendar spread quotes (1-month, and Brent's 3- and 6-month); a row is left unjudged if the quotes behind it are wider than 15 ticks in total.
       </p>
 
       <div className="min-h-0 flex-1 rounded-md border border-border p-1">

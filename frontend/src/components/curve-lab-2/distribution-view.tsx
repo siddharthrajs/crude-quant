@@ -11,9 +11,10 @@ import {
   type CurveLab2Price,
   type Distribution,
   type DistributionCurve,
+  type DistributionLeg,
   type DistributionQuery,
 } from "@/lib/curve-lab-2-api"
-import { strategySuggestions } from "@/lib/strategy-codes"
+import { strategySuggestions, type StrategySuggestion } from "@/lib/strategy-codes"
 import { FullscreenPanel } from "./fullscreen-panel"
 import { StrategyInput } from "./strategy-input"
 import { fieldClass, shiftDays, useMeta } from "./shared"
@@ -21,14 +22,23 @@ import { fieldClass, shiftDays, useMeta } from "./shared"
 // The Distribution view: the target strategy's values on the days every base condition holds (each base strategy
 // inside its min–max range), as a histogram. Clicking a bar picks the days in that bin and draws one strategy's
 // forward curve over them (mean, median, min and max per point). Strategies are QH codes: generic CL1-2 or running
-// CLZ26-F27, by the GD / RD switch. Backend: app/routers/curve_lab_2_distribution.py.
+// CLZ26-F27, by the GD / RD switch. Each base and the target can be a composite: several quoted strategies, each
+// times an optional coefficient (blank = 1), summed — e.g. CL1-2-3-4 − 0.5 × CL2-3-4.
+// Backend: app/routers/curve_lab_2_distribution.py.
 
 const STORAGE_KEY = "crude-quant-curve-lab-2-distribution"
 const MAX_CONDITIONS = 5
+const MAX_PARTS = 6
 const DEFAULT_SPAN_DAYS = 3 * 365
 
-interface Row {
+/** One quoted strategy in a composite, as typed. */
+interface Part {
+  coef: string
   code: string
+}
+
+interface Row {
+  parts: Part[]
   min: string
   max: string
 }
@@ -39,18 +49,20 @@ interface Persisted {
   start: string
   end: string
   conditions: Row[]
-  target: string
+  target: Part[]
   bins: number
   depth: number
 }
+
+const part = (code = ""): Part => ({ coef: "", code })
 
 const DEFAULTS: Persisted = {
   mode: "GD",
   price: "settle",
   start: "",
   end: "",
-  conditions: [{ code: "CL1-2", min: "", max: "" }],
-  target: "CL2-3",
+  conditions: [{ parts: [part("CL1-2")], min: "", max: "" }],
+  target: [part("CL2-3")],
   bins: 30,
   depth: 12,
 }
@@ -58,10 +70,41 @@ const DEFAULTS: Persisted = {
 function loadPersisted(): Persisted {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Persisted>) } : DEFAULTS
+    if (!raw) return DEFAULTS
+    const p = JSON.parse(raw) as Record<string, unknown>
+    // Older saves held one code per base and for the target.
+    const conditions = Array.isArray(p.conditions)
+      ? (p.conditions as Record<string, unknown>[]).map((r) => ({
+          parts: Array.isArray(r.parts) && r.parts.length ? (r.parts as Part[]) : [part(typeof r.code === "string" ? r.code : "")],
+          min: typeof r.min === "string" ? r.min : "",
+          max: typeof r.max === "string" ? r.max : "",
+        }))
+      : DEFAULTS.conditions
+    const target = typeof p.target === "string" ? [part(p.target)] : Array.isArray(p.target) && p.target.length ? (p.target as Part[]) : DEFAULTS.target
+    return { ...DEFAULTS, ...(p as Partial<Persisted>), conditions, target }
   } catch {
     return DEFAULTS
   }
+}
+
+/** A coefficient as typed: blank is 1; otherwise a non-zero number. */
+function parseCoef(s: string): number | undefined {
+  const t = s.trim().replace("−", "-")
+  if (!t) return 1
+  const v = Number(t)
+  return Number.isFinite(v) && v !== 0 ? v : undefined
+}
+
+/** The typed parts with a code, as legs; a string is the error. */
+function toLegs(parts: Part[], what: string): DistributionLeg[] | string {
+  const legs: DistributionLeg[] = []
+  for (const p of parts) {
+    if (!p.code.trim()) continue
+    const coef = parseCoef(p.coef)
+    if (coef === undefined) return `${what}: the coefficient on ${p.code.trim()} must be a non-zero number (blank is 1)`
+    legs.push({ code: p.code.trim(), coef })
+  }
+  return legs
 }
 
 const PLACEHOLDER: Record<CurveLab2Mode, { base: string; target: string }> = {
@@ -157,23 +200,30 @@ export function DistributionView() {
   const maxDepth = meta?.max_depth ?? 24
 
   // The query runs on Run (or Enter), not on every keystroke, since codes are typed.
-  const [query, setQuery] = useState<DistributionQuery | null>(null)
+  // With the base row each sent condition came from (blank rows are not sent).
+  const [query, setQuery] = useState<{ q: DistributionQuery; rows: number[] } | null>(null)
   const [inputError, setInputError] = useState<string | null>(null)
-  const [got, setGot] = useState<{ query: DistributionQuery | null; data: Distribution | null; error: string | null }>({ query: null, data: null, error: null })
+  const [got, setGot] = useState<{ query: DistributionQuery | null; data: Distribution | null; rows: number[]; error: string | null }>({ query: null, rows: [], data: null, error: null })
 
   const run = () => {
     const conditions = []
+    const rows: number[] = []
     for (const [i, r] of state.conditions.entries()) {
-      if (!r.code.trim()) continue
+      const legs = toLegs(r.parts, `Base ${i + 1}`)
+      if (typeof legs === "string") return setInputError(legs)
+      if (!legs.length) continue
       const min = parseBound(r.min)
       const max = parseBound(r.max)
       if (min === undefined || max === undefined) return setInputError(`Base ${i + 1}: min and max must be numbers (or blank for open-ended)`)
-      conditions.push({ code: r.code.trim(), min, max })
+      conditions.push({ legs, min, max })
+      rows.push(i)
     }
-    if (!state.target.trim()) return setInputError("Enter a target strategy")
+    const target = toLegs(state.target, "Target")
+    if (typeof target === "string") return setInputError(target)
+    if (!target.length) return setInputError("Enter a target strategy")
     if (!start || !end) return setInputError("Pick a date range")
     setInputError(null)
-    setQuery({ start, end, mode: state.mode, price: state.price, conditions, target: state.target.trim() })
+    setQuery({ q: { start, end, mode: state.mode, price: state.price, conditions, target_legs: target }, rows })
   }
 
   // Run once on open with the remembered inputs, as soon as the date range is known.
@@ -186,15 +236,15 @@ export function DistributionView() {
   useEffect(() => {
     if (!token || !query) return
     const ctl = new AbortController()
-    getDistribution(token, query, ctl.signal)
-      .then((data) => setGot({ query, data, error: null }))
+    getDistribution(token, query.q, ctl.signal)
+      .then((data) => setGot({ query: query.q, data, rows: query.rows, error: null }))
       .catch((e: unknown) => {
-        if (!ctl.signal.aborted) setGot((g) => ({ query, data: g.data, error: e instanceof Error ? e.message : "Request failed" }))
+        if (!ctl.signal.aborted) setGot((g) => ({ query: query.q, data: g.data, rows: g.rows, error: e instanceof Error ? e.message : "Request failed" }))
       })
     return () => ctl.abort()
   }, [token, query])
   // The last result stays on screen while a new one loads.
-  const res = { data: got.data, error: got.query === query ? got.error : null, loading: query !== null && got.query !== query }
+  const res = { data: got.data, error: got.query === query?.q ? got.error : null, loading: query !== null && got.query !== query.q }
 
   const data = res.data
   const bins = useMemo(() => (data && data.values.length ? binValues(data.values, Math.max(1, state.bins)) : null), [data, state.bins])
@@ -230,13 +280,19 @@ export function DistributionView() {
   const binDates = useMemo(() => (data && bins && picked.size ? data.dates.filter((_, i) => picked.has(bins.of[i])) : []), [data, bins, picked])
 
   // Whose forward curve to draw: the target or one of the bases, by code.
-  const curveCodes = data ? [data.target.code, ...data.conditions.map((c) => c.code)] : []
+  const curveOptions = data
+    ? [
+        { id: "target", label: data.target.code, hint: `Target · ${data.target.label}`, legs: data.target.legs },
+        ...data.conditions.map((c, i) => ({ id: `base-${got.rows[i] ?? i}`, label: c.code, hint: `Base ${(got.rows[i] ?? i) + 1} · ${c.label}`, legs: c.legs })),
+      ]
+    : []
   const [curveOf, setCurveOf] = useState<string>("")
-  const curveCode = curveCodes.includes(curveOf) ? curveOf : (curveCodes[0] ?? "")
+  const curvePick = curveOptions.find((o) => o.id === curveOf) ?? curveOptions[0]
+  const curveCode = curvePick?.id ?? ""
   const depth = Math.min(state.depth, maxDepth)
 
   const [curve, setCurve] = useState<{ key: string; data: DistributionCurve | null; error: string | null }>({ key: "", data: null, error: null })
-  const curveKey = binDates.length && curveCode && data ? JSON.stringify({ code: curveCode, dates: binDates, price: data.price, depth }) : ""
+  const curveKey = binDates.length && curvePick && data ? JSON.stringify({ legs: curvePick.legs, dates: binDates, price: data.price, depth }) : ""
   useEffect(() => {
     if (!token || !curveKey) return
     const ctl = new AbortController()
@@ -324,30 +380,39 @@ export function DistributionView() {
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">
             <span className="font-semibold">Base conditions</span>
-            <span className="text-muted-foreground">all must hold on the day · blank min or max is open-ended</span>
+            <span className="text-muted-foreground">all must hold on the day · blank min or max is open-ended · coefficient blank = 1</span>
           </div>
           {state.conditions.map((r, i) => {
-            const got = data?.conditions.find((c) => c.code === r.code.trim().toUpperCase())
+            const k = data ? got.rows.indexOf(i) : -1
+            const hit = k >= 0 ? data?.conditions[k] : undefined
             return (
-              <div key={i} className="flex items-center gap-1.5">
+              <div key={i} className="flex flex-wrap items-center gap-1.5">
                 <span className="w-12 text-muted-foreground">Base {i + 1}</span>
-                <StrategyInput className="w-40" placeholder={`${ph.base} or "wti spread"`} value={r.code} onChange={(code) => setRow(i, { code })} onSubmit={run} suggestions={suggestions} aria-label={`Base ${i + 1} QH code`} />
+                <PartsEditor
+                  parts={r.parts}
+                  onChange={(parts) => setRow(i, { parts })}
+                  onSubmit={run}
+                  suggestions={suggestions}
+                  placeholder={`${ph.base} or "wti spread"`}
+                  what={`Base ${i + 1}`}
+                />
+                <span className="text-muted-foreground">in</span>
                 <input className={`${fieldClass} w-20 tabular-nums`} placeholder="min" inputMode="decimal" value={r.min} onChange={(e) => setRow(i, { min: e.target.value })} onKeyDown={onEnter} aria-label={`Base ${i + 1} min`} />
                 <span className="text-muted-foreground">to</span>
                 <input className={`${fieldClass} w-20 tabular-nums`} placeholder="max" inputMode="decimal" value={r.max} onChange={(e) => setRow(i, { max: e.target.value })} onKeyDown={onEnter} aria-label={`Base ${i + 1} max`} />
                 <Button size="icon-xs" variant="ghost" onClick={() => patch({ conditions: state.conditions.filter((_, j) => j !== i) })} aria-label={`Remove base ${i + 1}`} title="Remove">
                   <X />
                 </Button>
-                {got && (
-                  <span className="text-muted-foreground tabular-nums" title="Days inside the range / days the strategy had a value">
-                    {got.passed} / {got.available} days in range
+                {hit && (
+                  <span className="text-muted-foreground tabular-nums" title={`${hit.code} · days inside the range / days the strategy had a value`}>
+                    {hit.passed} / {hit.available} days in range
                   </span>
                 )}
               </div>
             )
           })}
           <div>
-            <Button size="xs" variant="outline" disabled={state.conditions.length >= MAX_CONDITIONS} onClick={() => patch({ conditions: [...state.conditions, { code: "", min: "", max: "" }] })}>
+            <Button size="xs" variant="outline" disabled={state.conditions.length >= MAX_CONDITIONS} onClick={() => patch({ conditions: [...state.conditions, { parts: [part()], min: "", max: "" }] })}>
               <Plus /> Add condition{state.conditions.length >= MAX_CONDITIONS ? ` (max ${MAX_CONDITIONS})` : ""}
             </Button>
           </div>
@@ -355,14 +420,14 @@ export function DistributionView() {
 
         <div className="flex flex-col gap-1.5">
           <span className="font-semibold">Target</span>
-          <div className="flex items-center gap-1.5">
-            <StrategyInput className="w-40" placeholder={`${ph.target} or "brent fly"`} value={state.target} onChange={(target) => patch({ target })} onSubmit={run} suggestions={suggestions} aria-label="Target QH code" />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <PartsEditor parts={state.target} onChange={(target) => patch({ target })} onSubmit={run} suggestions={suggestions} placeholder={`${ph.target} or "brent fly"`} what="Target" />
             <Button size="xs" onClick={run} disabled={res.loading}>
               <Play /> {res.loading ? "Running…" : "Run"}
             </Button>
           </div>
           <span className="text-muted-foreground">
-            QH codes · {state.mode === "GD" ? "CL1, CL1-2, CL1-2-3, CO1-2-3-4, WTCLCO1-2" : "CLZ26, CLZ26-F27, COF27-G27-H27"}
+            QH codes · {state.mode === "GD" ? "CL1, CL1-2, CL1-2-3, CO1-2-3-4, WTCLCO1-2" : "CLZ26, CLZ26-F27, COF27-G27-H27"} · + strategy builds a weighted sum
           </span>
         </div>
       </div>
@@ -404,7 +469,7 @@ export function DistributionView() {
               <>
                 <div className="mb-1 flex flex-wrap items-center gap-2 pr-8">
                   <span className="font-semibold">Forward curve</span>
-                  <Segmented label="Curve of" value={curveCode} onChange={setCurveOf} options={curveCodes.map((c, i) => ({ id: c, label: c, hint: i === 0 ? "Target" : `Base ${i}` }))} />
+                  <Segmented label="Curve of" value={curveCode} onChange={setCurveOf} options={curveOptions} />
                   {binRanges.length > 0 && (
                     <span className="text-muted-foreground tabular-nums">
                       {binDates.length} days in {picked.size} bin{picked.size > 1 ? "s" : ""} · {data.target.code} in {binRanges.map(([a, b]) => `[${fmt(a)}, ${fmt(b)}]`).join(" ∪ ")}
@@ -437,6 +502,55 @@ export function DistributionView() {
           </FullscreenPanel>
         </div>
       )}
+    </div>
+  )
+}
+
+/** A composite strategy's parts: [coef] × [QH code], summed; "+ strategy" adds a part, × removes one. */
+function PartsEditor({
+  parts,
+  onChange,
+  onSubmit,
+  suggestions,
+  placeholder,
+  what,
+}: {
+  parts: Part[]
+  onChange: (parts: Part[]) => void
+  onSubmit: () => void
+  suggestions: StrategySuggestion[]
+  placeholder: string
+  what: string
+}) {
+  const set = (i: number, p: Partial<Part>) => onChange(parts.map((x, j) => (j === i ? { ...x, ...p } : x)))
+  const many = parts.length > 1
+  return (
+    <div className={`flex flex-wrap items-center gap-1 ${many ? "rounded-md border border-dashed border-border px-1 py-0.5" : ""}`}>
+      {parts.map((p, i) => (
+        <div key={i} className="flex items-center gap-0.5">
+          {i > 0 && <span className="px-0.5 text-muted-foreground">+</span>}
+          <input
+            className={`${fieldClass} w-12 tabular-nums`}
+            placeholder="1"
+            inputMode="decimal"
+            value={p.coef}
+            onChange={(e) => set(i, { coef: e.target.value })}
+            onKeyDown={(e) => e.key === "Enter" && onSubmit()}
+            aria-label={`${what} strategy ${i + 1} coefficient`}
+            title="Coefficient (blank = 1, negative to subtract)"
+          />
+          <span className="text-muted-foreground">×</span>
+          <StrategyInput className="w-36" placeholder={placeholder} value={p.code} onChange={(code) => set(i, { code })} onSubmit={onSubmit} suggestions={suggestions} aria-label={`${what} strategy ${i + 1} QH code`} />
+          {many && (
+            <Button size="icon-xs" variant="ghost" onClick={() => onChange(parts.filter((_, j) => j !== i))} aria-label={`Remove ${what} strategy ${i + 1}`} title="Remove this strategy">
+              <X />
+            </Button>
+          )}
+        </div>
+      ))}
+      <Button size="xs" variant="ghost" disabled={parts.length >= MAX_PARTS} onClick={() => onChange([...parts, part()])} title={`Add a strategy to ${what} (up to ${MAX_PARTS})`}>
+        <Plus /> strategy
+      </Button>
     </div>
   )
 }

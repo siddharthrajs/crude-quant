@@ -113,11 +113,14 @@ export function AddPositionDialog({ open, onOpenChange, instruments, customStruc
     [customStructures, product],
   )
 
+  // Every month an outright or a quoted 3- or 6-month spread starts in: Brent's quoted 3MS/6MS run past its last
+  // outright, so their front months are tenors too (only the strategies they can price will resolve there).
   const tenors = useMemo(() => {
-    return instruments
-      .filter((i) => i.product === product && i.instrument_type === "OUTRIGHT")
+    const listed = instruments
+      .filter((i) => i.product === product && ["OUTRIGHT", "3MS", "6MS"].includes(i.instrument_type))
       .sort((a, b) => compareSortKey(a.sort_key, b.sort_key))
-      .map((i) => i.tenor)
+      .map((i) => i.tenor.split("-")[0]!)
+    return [...new Set(listed)]
   }, [instruments, product])
 
   // Every tenor x strategy-code combination that actually resolves to a live instrument, labeled

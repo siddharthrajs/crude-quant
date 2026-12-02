@@ -9,6 +9,7 @@ import {
   type RollEvent,
   type RollEvents,
   type RollSectionId,
+  strategyText,
 } from "@/lib/curve-lab-2-api"
 import {
   across,
@@ -300,7 +301,7 @@ export function RollTransitionView() {
           <select className={fieldClass} value={state.strategy} onChange={(e) => patch({ strategy: e.target.value as CurveLab2Strategy })}>
             {strategies.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.label} ({s.weights.join(":")})
+                {strategyText(s)}
               </option>
             ))}
           </select>

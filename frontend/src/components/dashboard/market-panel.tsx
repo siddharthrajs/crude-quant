@@ -9,13 +9,14 @@ import { NULL_TOKEN } from "@/lib/format"
 import { createRowStore } from "@/lib/row-store"
 import { priceOf, toNumber } from "@/lib/ticks"
 
-// A market monitor: for each product the front outright, the front 1-month spread, and the front fly, with the move
+// A market monitor: for each product the front outright, the front 1-month spread, the front fly, and the front
+// 3- and 6-month spreads, with the move
 // since the previous settle and a session trace. The trace is built here, a sample every few seconds, from the live
 // mid; it starts when the tab opens (the feed carries no intraday history).
 
 const PRODUCT_LABELS: Record<string, string> = { WTI: "CL", Brent: "Brent", CLBZZ: "CLBZ" }
 const PRODUCT_ORDER = ["WTI", "Brent", "CLBZZ"]
-const TYPE_TAG = { OUTRIGHT: "", "1MS": "1M spread ", FLY: "fly " } as const
+const TYPE_TAG = { OUTRIGHT: "", "1MS": "1M spread ", FLY: "fly ", "3MS": "3M spread ", "6MS": "6M spread " } as const
 const TRACE_EVERY_MS = 5_000
 const TRACE_MAX = 240
 const DECIMALS = CURVE_CONVENTION.price.kind === "decimal" ? CURVE_CONVENTION.price.decimals : 2
@@ -56,7 +57,7 @@ export function MarketPanel() {
     const out: { id: string; name: string }[] = []
     const products = [...new Set(series.map((s) => s.product))].sort((a, b) => (PRODUCT_ORDER.indexOf(a) + 1 || 99) - (PRODUCT_ORDER.indexOf(b) + 1 || 99))
     for (const product of products) {
-      for (const type of ["OUTRIGHT", "1MS", "FLY"] as const) {
+      for (const type of ["OUTRIGHT", "1MS", "FLY", "3MS", "6MS"] as const) {
         const def = series.find((s) => s.product === product && s.type === type)
         const leg = def?.legs[0]
         if (def && leg) out.push({ id: leg.item, name: `${PRODUCT_LABELS[product] ?? def.productLabel} ${TYPE_TAG[type]}${leg.label}` })

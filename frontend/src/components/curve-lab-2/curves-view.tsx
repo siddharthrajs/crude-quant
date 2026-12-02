@@ -10,6 +10,7 @@ import {
   type CurveLab2Price,
   type CurveLab2Product,
   type CurveLab2Strategy,
+  strategyText,
 } from "@/lib/curve-lab-2-api"
 import { CURVE_CONVENTION } from "@/lib/curve-series"
 import { FullscreenPanel } from "./fullscreen-panel"
@@ -153,8 +154,13 @@ function loadPersisted(): Persisted {
   }
 }
 
+// Zero weights are the months between a 3- or 6-month structure's legs: not legs, so left out.
 const legsText = (refs: string[], weights: number[]) =>
-  refs.map((c, i) => `${i === 0 ? "" : weights[i] < 0 ? " − " : " + "}${Math.abs(weights[i]) === 1 ? "" : Math.abs(weights[i])}${c}`).join("")
+  refs
+    .map((c, i) => ({ c, w: weights[i] ?? 0 }))
+    .filter((l) => l.w !== 0)
+    .map(({ c, w }, i) => `${i === 0 ? (w < 0 ? "−" : "") : w < 0 ? " − " : " + "}${Math.abs(w) === 1 ? "" : Math.abs(w)}${c}`)
+    .join("")
 
 export function CurvesView() {
   const { token } = useAuth()
@@ -369,7 +375,7 @@ export function CurvesView() {
           <select className={fieldClass} value={state.strategy} onChange={(e) => patch({ strategy: e.target.value as CurveLab2Strategy })}>
             {(meta?.strategies ?? []).map((s) => (
               <option key={s.id} value={s.id}>
-                {s.label} ({s.weights.join(":")})
+                {strategyText(s)}
               </option>
             ))}
           </select>
@@ -387,7 +393,7 @@ export function CurvesView() {
           <select className={fieldClass} value={state.refStrategy} onChange={(e) => patch({ refStrategy: e.target.value as CurveLab2Strategy })}>
             {(meta?.strategies ?? []).map((s) => (
               <option key={s.id} value={s.id}>
-                {s.label} ({s.weights.join(":")})
+                {strategyText(s)}
               </option>
             ))}
           </select>
@@ -412,7 +418,7 @@ export function CurvesView() {
             <option value="">None</option>
             {(meta?.strategies ?? []).map((s) => (
               <option key={s.id} value={s.id}>
-                {s.label} ({s.weights.join(":")})
+                {strategyText(s)}
               </option>
             ))}
           </select>

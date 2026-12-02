@@ -15,6 +15,11 @@ dfly 1:-3:3:-1. Legs need not be adjacent (CL1-3, CLZ26-Z27).
 A strategy's forward curve is its leg pattern moved along the curve: for CL1-2 (or CLZ26-F27) point k is
 c(k)-c(k+1) on each day, the same curve the Curves view draws. Points are lined up by generic slot.
 
+Base and target strategies can be composites: a weighted sum of quoted strategies, sent as legs
+[{"code": "CL1-2-3-4", "coef": 1}, {"code": "CL2-3-4", "coef": -0.5}] in place of a single code. The value is
+sum(coef * strategy value), missing when any part has none. A composite's forward curve moves every part together:
+the part sitting furthest forward goes to c1, c2, ..., and the rest keep their slot distance from it.
+
 Values are official settlements, or with price=close the session's last trade, missing when any leg has none.
 """
 
@@ -40,6 +45,7 @@ from app.routers.curve_lab_2 import MAX_DAYS, MAX_DEPTH
 router = APIRouter(prefix="/api/curve-lab-2/distribution", tags=["curve-lab-2"])
 
 MAX_CONDITIONS = 5
+MAX_PARTS = 6
 MAX_SLOT = 36
 WEIGHTS: dict[int, tuple[int, ...]] = {1: (1,), 2: (1, -1), 3: (1, -2, 1), 4: (1, -3, 3, -1)}
 STRUCTURE = {1: "outright", 2: "spread", 3: "fly", 4: "dfly"}
@@ -81,6 +87,58 @@ def parse_code(raw: str) -> Code:
     raise HTTPException(422, f"{raw!r}: not a QH code; generic like {root}1-2, running like {root}Z26-F27")
 
 
+@dataclass(frozen=True)
+class Strategy:
+    """A weighted sum of quoted strategies; one part with coef 1 is just that code."""
+
+    parts: tuple[tuple[float, Code], ...]
+
+    @property
+    def text(self) -> str:
+        out = ""
+        for i, (c, code) in enumerate(self.parts):
+            sign = "-" if c < 0 else ("+" if i else "")
+            mag = "" if abs(c) == 1 else f"{abs(c):g}*"
+            out += (f" {sign} " if i else sign) + mag + code.text
+        return out
+
+    @property
+    def label(self) -> str:
+        names = [f"{PRODUCTS[code.product].label} {STRUCTURE[len(code.legs)]}" for _, code in self.parts]
+        if len(names) == 1 and self.parts[0][0] == 1:
+            return names[0]
+        return "composite: " + ", ".join(names)
+
+    @property
+    def products(self) -> set[str]:
+        return {code.product for _, code in self.parts}
+
+    @property
+    def codes(self) -> list[Code]:
+        return [code for _, code in self.parts]
+
+    def legs_out(self) -> list[dict]:
+        return [{"code": code.text, "coef": c} for c, code in self.parts]
+
+
+class LegIn(BaseModel):
+    code: str
+    coef: float = 1.0
+
+
+def parse_strategy(code: str, legs: list[LegIn] | None, what: str) -> Strategy:
+    """A strategy from a single code or from weighted legs (legs win when given)."""
+    items = [lg for lg in (legs or []) if lg.code.strip()] or ([LegIn(code=code)] if code.strip() else [])
+    if not items:
+        raise HTTPException(422, f"{what}: enter a strategy")
+    if len(items) > MAX_PARTS:
+        raise HTTPException(422, f"{what}: at most {MAX_PARTS} strategies in a composite")
+    for lg in items:
+        if lg.coef == 0 or lg.coef != lg.coef or abs(lg.coef) == float("inf"):
+            raise HTTPException(422, f"{what}: {lg.code} needs a non-zero coefficient")
+    return Strategy(tuple((lg.coef, parse_code(lg.code)) for lg in items))
+
+
 @dataclass
 class Book:
     """One product's contracts and quotes over a date range."""
@@ -118,6 +176,16 @@ class Book:
         if code.mode == "RD" and idx[0] < self.front(d):
             return None  # front leg expired
         return self.weighted(d, idx, code.weights)
+
+
+def strategy_value(books: dict[str, Book], strat: Strategy, d: date) -> float | None:
+    total = 0.0
+    for coef, code in strat.parts:
+        v = books[code.product].value(code, d)
+        if v is None:
+            return None
+        total += coef * v
+    return round(total, 6)
 
 
 async def load_book(db: AsyncSession, product: str, start: date, end: date, price: Price) -> Book:
@@ -160,7 +228,8 @@ def check_mode(codes: list[Code], mode: Mode) -> None:
 
 
 class ConditionIn(BaseModel):
-    code: str
+    code: str = ""
+    legs: list[LegIn] | None = Field(default=None, max_length=MAX_PARTS)
     min: float | None = None
     max: float | None = None
 
@@ -171,24 +240,27 @@ class DistributionIn(BaseModel):
     mode: Mode = "GD"
     price: Price = "settle"
     conditions: list[ConditionIn] = Field(default_factory=list, max_length=MAX_CONDITIONS)
-    target: str
+    target: str = ""
+    target_legs: list[LegIn] | None = Field(default=None, max_length=MAX_PARTS)
 
 
 @router.post("")
 async def distribution(body: DistributionIn, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)) -> dict:
     if body.start > body.end:
         raise HTTPException(422, "Start date is after the end date")
-    target = parse_code(body.target)
-    conds = [(parse_code(c.code), c.min, c.max) for c in body.conditions]
-    for code, lo, hi in conds:
+    target = parse_strategy(body.target, body.target_legs, "Target")
+    conds = [(parse_strategy(c.code, c.legs, f"Base {i + 1}"), c.min, c.max) for i, c in enumerate(body.conditions)]
+    for strat, lo, hi in conds:
         if lo is not None and hi is not None and lo > hi:
-            raise HTTPException(422, f"{code.text}: min {lo} is above max {hi}")
-    check_mode([target, *(c[0] for c in conds)], body.mode)
+            raise HTTPException(422, f"{strat.text}: min {lo} is above max {hi}")
+    check_mode([*target.codes, *(code for c in conds for code in c[0].codes)], body.mode)
 
-    books = await load_books(db, {target.product, *(c[0].product for c in conds)}, body.start, body.end, body.price)
-    days = sorted(books[target.product].quotes)
+    products = target.products.union(*(c[0].products for c in conds))
+    books = await load_books(db, products, body.start, body.end, body.price)
+    days = sorted(set().union(*(books[p].quotes for p in target.products)))
     if not days:
-        raise HTTPException(404, f"No {PRODUCTS[target.product].label} settlements between {body.start} and {body.end}")
+        first = target.parts[0][1].product
+        raise HTTPException(404, f"No {PRODUCTS[first].label} settlements between {body.start} and {body.end}")
 
     with_target = 0
     passed = [0] * len(conds)
@@ -196,13 +268,13 @@ async def distribution(body: DistributionIn, db: AsyncSession = Depends(get_db),
     dates: list[str] = []
     values: list[float] = []
     for d in days:
-        v = books[target.product].value(target, d)
+        v = strategy_value(books, target, d)
         if v is None:
             continue
         with_target += 1
         ok = True
-        for i, (code, lo, hi) in enumerate(conds):
-            c = books[code.product].value(code, d)
+        for i, (strat, lo, hi) in enumerate(conds):
+            c = strategy_value(books, strat, d)
             if c is None:
                 ok = False
                 continue
@@ -216,14 +288,22 @@ async def distribution(body: DistributionIn, db: AsyncSession = Depends(get_db),
             values.append(v)
 
     return {
-        "target": {"code": target.text, "label": f"{PRODUCTS[target.product].label} {STRUCTURE[len(target.legs)]}"},
+        "target": {"code": target.text, "label": target.label, "legs": target.legs_out()},
         "mode": body.mode,
         "price": body.price,
         "days_in_range": len(days),
         "days_with_target": with_target,
         "conditions": [
-            {"code": code.text, "min": lo, "max": hi, "available": available[i], "passed": passed[i]}
-            for i, (code, lo, hi) in enumerate(conds)
+            {
+                "code": strat.text,
+                "label": strat.label,
+                "legs": strat.legs_out(),
+                "min": lo,
+                "max": hi,
+                "available": available[i],
+                "passed": passed[i],
+            }
+            for i, (strat, lo, hi) in enumerate(conds)
         ],
         "dates": dates,
         "values": values,
@@ -231,7 +311,8 @@ async def distribution(body: DistributionIn, db: AsyncSession = Depends(get_db),
 
 
 class CurveIn(BaseModel):
-    code: str
+    code: str = ""
+    legs: list[LegIn] | None = Field(default=None, max_length=MAX_PARTS)
     dates: list[date] = Field(min_length=1, max_length=MAX_DAYS)
     price: Price = "settle"
     depth: int = Field(default=MAX_DEPTH, ge=1, le=MAX_DEPTH)
@@ -239,43 +320,63 @@ class CurveIn(BaseModel):
 
 @router.post("/curve")
 async def curve_stats(body: CurveIn, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)) -> dict:
-    code = parse_code(body.code)
+    strat = parse_strategy(body.code, body.legs, "Strategy")
     days = sorted(set(body.dates))
-    book = await load_book(db, code.product, days[0], days[-1], body.price)
+    books = await load_books(db, strat.products, days[0], days[-1], body.price)
+    many = len(strat.parts) > 1
+
+    def slots(d: date) -> list[list[int]] | None:
+        """Each part's legs as curve slots on day d (0 = c1; negative once expired)."""
+        out = []
+        for _, code in strat.parts:
+            book = books[code.product]
+            idx = book.leg_index(code, d)
+            if idx is None:
+                return None
+            f = book.front(d)
+            out.append([i - f for i in idx])
+        return out
 
     columns: list[list[float]] = [[] for _ in range(body.depth)]
     refs: list[str | None] = [None] * body.depth  # each point's legs on the latest day that has it
-    root = len(code.product)
     for d in days:
-        idx = book.leg_index(code, d)
-        if idx is None:
+        sl = slots(d)
+        if sl is None:
             continue
-        # The leg pattern, moved so its front leg sits on c1, c2, ...
-        offsets = [i - idx[0] for i in idx]
-        front = book.front(d)
+        # The whole pattern, moved so its front-most leg sits on c1, c2, ...
+        lead = min(min(s) for s in sl)
         for k in range(body.depth):
-            legs = [front + k + o for o in offsets]
-            v = book.weighted(d, legs, code.weights)
-            if v is None:
-                continue
-            columns[k].append(v)
-            refs[k] = "-".join(book.codes[i][root:] for i in legs)
+            total = 0.0
+            names = []
+            for (coef, code), s in zip(strat.parts, sl):
+                book = books[code.product]
+                f = book.front(d)
+                legs = [f + k + x - lead for x in s]
+                v = book.weighted(d, legs, code.weights)
+                if v is None:
+                    break
+                total += coef * v
+                root = len(code.product)
+                names.append((code.product if many else "") + "-".join(book.codes[i][root:] for i in legs))
+            else:
+                columns[k].append(round(total, 6))
+                refs[k] = " · ".join(names)
 
     # The point the strategy itself sits on: fixed for GD, on the latest day for RD.
     own = None
-    if code.mode == "GD":
-        own = code.legs[0] - 1
+    if all(code.mode == "GD" for code in strat.codes):
+        own = min(code.legs[0] for code in strat.codes) - 1
     else:
-        last = book.leg_index(code, days[-1])
+        last = slots(days[-1])
         if last is not None:
-            own = last[0] - book.front(days[-1])
+            own = min(min(s) for s in last)
 
     def stat(f):
         return [round(f(c), 6) if c else None for c in columns]
 
     return {
-        "code": code.text,
-        "label": f"{PRODUCTS[code.product].label} {STRUCTURE[len(code.legs)]}",
+        "code": strat.text,
+        "label": strat.label,
         "days": len(days),
         "points": [f"c{k + 1}" for k in range(body.depth)],
         "refs": refs,

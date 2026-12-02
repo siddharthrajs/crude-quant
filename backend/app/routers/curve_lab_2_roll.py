@@ -43,9 +43,10 @@ CROSSOVER_FROM = date(2016, 1, 1)
 
 
 def _weighted(values: list[float | None], weights: tuple[int, ...]) -> float | None:
-    if any(v is None for v in values):
+    """Weighted sum; a zero-weight leg (a month between a spaced structure's legs) may be missing."""
+    if any(v is None and w for w, v in zip(weights, values)):
         return None
-    return round(sum(w * v for w, v in zip(weights, values)), 6)
+    return round(sum(w * v for w, v in zip(weights, values) if w), 6)
 
 
 def _sections(cross: int, length: int) -> list[dict]:

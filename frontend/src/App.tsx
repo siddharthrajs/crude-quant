@@ -3,6 +3,7 @@ import { CurvesTab } from "@/components/curves/curves-tab"
 import { CurveLab2Tab } from "@/components/curve-lab-2/curve-lab-2-tab"
 import { DashboardTab } from "@/components/dashboard/dashboard-tab"
 import { FundamentalsTab } from "@/components/fundamentals/fundamentals-tab"
+import { NewsImpactTab } from "@/components/news-impact/news-impact-tab"
 import { TeamJournalsTab } from "@/components/journal/team-journals-tab"
 import { PositionsJournalTab } from "@/components/positions/positions-journal-tab"
 import { SettingsTab } from "@/components/settings/settings-tab"
@@ -17,6 +18,7 @@ const TABS = [
   { id: "curves", label: "Curves" },
   { id: "curve-lab-2", label: "Curve Lab 2" },
   { id: "fundamentals", label: "Fundamentals" },
+  { id: "news-impact", label: "News Impact" },
   { id: "watchlist", label: "Watchlist" },
   { id: "positions", label: "Positions" },
   { id: "paper", label: "Paper Trade" },
@@ -30,6 +32,7 @@ const TAB_SUBTITLES: Record<Tab, string> = {
   curves: "Live forward curves — Lightstreamer feed",
   "curve-lab-2": "A strategy's forward curve, day by day through a date range — settlement, with the open dashed — QH Data API",
   fundamentals: "Supply, demand and inventory fundamentals",
+  "news-impact": "Panic bursts in front WTI / Brent traced to the headlines published after them, and the words those headlines share — QH time and sales",
   watchlist: "Saved combinations — live price against their base range",
   positions: "Personal and team books — live P&L, and the journal of closed trades",
   paper: "Simulated personal and team books — live P&L, and the journal of closed paper trades",
@@ -40,6 +43,9 @@ const TAB_SUBTITLES: Record<Tab, string> = {
 export default function App() {
   const { user, signOut } = useAuth()
   const [tab, setTab] = useState<Tab>("dashboard")
+  // Mounts on first visit (it loads the whole burst table), then stays mounted like the other tabs.
+  const [visitedNewsImpact, setVisitedNewsImpact] = useState(false)
+  if (tab === "news-impact" && !visitedNewsImpact) setVisitedNewsImpact(true)
   const canViewTeamJournals = user?.role === "manager" || user?.role === "admin"
   return (
     <div className="dark flex h-screen w-full flex-col bg-background text-foreground">
@@ -86,6 +92,10 @@ export default function App() {
 
       <div className={tab === "fundamentals" ? "min-h-0 flex-1" : "hidden"}>
         <FundamentalsTab />
+      </div>
+
+      <div className={tab === "news-impact" ? "min-h-0 flex-1" : "hidden"}>
+        {visitedNewsImpact && <NewsImpactTab />}
       </div>
 
       <div className={tab === "watchlist" ?"min-h-0 flex-1" : "hidden"}>

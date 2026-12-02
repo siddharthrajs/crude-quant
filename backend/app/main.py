@@ -9,9 +9,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.lightstreamer.feed import LightstreamerFeed
 from app.lightstreamer.instruments import load_instrument_records
-from app.lightstreamer.structures import Leg, Structure, StructureEngine, build_dfly12_structures, build_dfly_structures, build_fly_structures
+from app.lightstreamer.structures import Leg, Structure, StructureEngine, build_dfly12_structures, build_dfly_structures, build_fly_structures, build_spaced_structures
 from app.fundamentals.api import listener as fnd_listener, router as fnd_router
 from app.news import listener as news_listener, router as news_router
+from app.news_impact.api import router as news_impact_router
 from app.qh import sync as qh_sync
 from app.quant.source import PRODUCTS as QUANT_PRODUCTS, store as quant_store
 from app.routers.auth import router as auth_router
@@ -61,7 +62,7 @@ async def lifespan(app: FastAPI):
     global _feed, _instruments, _instrument_items
     _instruments = load_instrument_records(settings.instruments_file)
     _instrument_items = {record["item"] for record in _instruments}
-    for structure in build_fly_structures(_instruments) + build_dfly_structures(_instruments) + build_dfly12_structures(_instruments):
+    for structure in build_fly_structures(_instruments) + build_dfly_structures(_instruments) + build_dfly12_structures(_instruments) + build_spaced_structures(_instruments):
         engine.add_structure(structure)
 
     if settings.lightstreamer_autostart:
@@ -104,6 +105,7 @@ app.add_middleware(
 
 app.include_router(ws_router)
 app.include_router(news_router)
+app.include_router(news_impact_router)
 app.include_router(fnd_router)
 app.include_router(auth_router)
 app.include_router(teams_router)

@@ -3,7 +3,15 @@
 import { API_URL } from "@/lib/api"
 
 export type CurveLab2Product = "CL" | "CO" | "WTCLCO"
-export type CurveLab2Strategy = "outright" | "spread" | "fly" | "dfly" | "dfly12"
+export type CurveLab2Strategy = "outright" | "spread" | "fly" | "dfly" | "dfly12" | "spread3" | "fly3" | "dfly3" | "spread6" | "fly6" | "dfly6"
+
+/** "Fly (1:-2:1)", and for a 3- or 6-month structure, whose weights carry zeros on the months between its legs,
+ * "3M Fly (1:-2:1, 3M apart)". */
+export function strategyText(s: { label: string; weights: number[] }): string {
+  const legs = s.weights.filter((w) => w !== 0)
+  const gap = legs.length > 1 ? (s.weights.length - 1) / (legs.length - 1) : 1
+  return `${s.label} (${legs.join(":")}${gap > 1 ? `, ${gap}M apart` : ""})`
+}
 /** GD labels each point by its generic slot (c1, c2, ...), RD by its front contract (Z26, F27, ...). */
 export type CurveLab2Mode = "GD" | "RD"
 /** The solid curve: official settlements, or the session's last trade. */
@@ -188,8 +196,14 @@ export const getRollFlowOrders = (token: string, product: RollFlowProduct, expir
 
 // Distribution (backend/app/routers/curve_lab_2_distribution.py). Strategies are QH codes: generic CL1-2, running CLZ26-F27.
 
-export interface DistributionCondition {
+/** One quoted strategy in a composite, times its coefficient: the composite is Σ coef × value(code). */
+export interface DistributionLeg {
   code: string
+  coef: number
+}
+
+export interface DistributionCondition {
+  legs: DistributionLeg[]
   min: number | null
   max: number | null
 }
@@ -200,17 +214,24 @@ export interface DistributionQuery {
   mode: CurveLab2Mode
   price: CurveLab2Price
   conditions: DistributionCondition[]
-  target: string
+  target_legs: DistributionLeg[]
+}
+
+/** A strategy as the backend read it: `code` is its display text ("CL1-2-3-4 - 0.5*CL2-3-4"). */
+export interface DistributionStrategy {
+  code: string
+  label: string
+  legs: DistributionLeg[]
 }
 
 export interface Distribution {
-  target: { code: string; label: string }
+  target: DistributionStrategy
   mode: CurveLab2Mode
   price: CurveLab2Price
   days_in_range: number
   days_with_target: number
   /** Per condition: days its strategy had a value, and days it was inside its range. */
-  conditions: (DistributionCondition & { available: number; passed: number })[]
+  conditions: (DistributionStrategy & { min: number | null; max: number | null; available: number; passed: number })[]
   /** The days every condition held (and the target had a value), with the target's value on each. */
   dates: string[]
   values: number[]
@@ -237,6 +258,6 @@ export const getDistribution = (token: string, q: DistributionQuery, signal?: Ab
 
 export const getDistributionCurve = (
   token: string,
-  q: { code: string; dates: string[]; price: CurveLab2Price; depth: number },
+  q: { legs: DistributionLeg[]; dates: string[]; price: CurveLab2Price; depth: number },
   signal?: AbortSignal,
 ) => call<DistributionCurve>(token, "/api/curve-lab-2/distribution/curve", { method: "POST", body: JSON.stringify(q), signal })

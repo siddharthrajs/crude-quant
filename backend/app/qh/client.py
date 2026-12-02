@@ -133,7 +133,8 @@ class QhClient:
         aggressed, -1 seller, 0 unknown), timestamp_iso}.
 
         `id` is one contract, calendar spread (CLZ26-F27) or fly (CLZ26-F27-G27); generic codes return nothing.
-        `start` / `end` are UTC times applied to each date and must be given (the API answers 500 without them).
+        `start` / `end` are times applied to each date and must be given (the API answers 500 without them). Dates,
+        times and the returned `timestamp`s are all London wall-clock time, not UTC (see app/qh/tas.py: `to_utc`).
         Pages are a fixed 10,000 rows, fetched by re-posting the same body with ?page=N. Only regular screen
         trades are in it: no implied, block or trade-at-settlement volume."""
         rows: list[dict] = []

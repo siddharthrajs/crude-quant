@@ -12,16 +12,22 @@ first, and callers read whatever is ready (`flows`) and ask for the rest (`reque
 
 A trade belongs to the trade date of the session it printed in: CME's session for D runs from 18:00 New York on the
 day before, ICE's from 23:00 London on the day before (Sunday evening opens Monday's), so D's trades are fetched
-over two UTC dates and assigned by the exchange clock. Fills with the same instrument, millisecond and side are one
+over two dates and assigned by the exchange clock. Fills with the same instrument, millisecond and side are one
 aggressor order (a sweep when it filled at more than one price). The feed has only regular screen trades -- no
 implied, block or trade-at-settlement volume. QH has time and sales from about September 2024.
+
+QH's clock is London wall-clock time, not UTC: a fill's `timestamp` is the London local time of the trade written as
+if it were UTC (an hour ahead of true UTC during British Summer Time), and a request's `dates` / `start` / `end`
+select on that same clock. Seen in the data: during BST the CME daily break (21:00-22:00 UTC) shows up at 22:00 and
+ICE Brent's 00:00 UTC open at 01:00; both line up once London is on GMT, and volume around scheduled data releases
+peaks in the release second only when the timestamps are read as London time. Read them with `to_utc`.
 """
 
 import asyncio
 import logging
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -32,6 +38,16 @@ logger = logging.getLogger(__name__)
 
 # QH has time and sales from about here.
 FIRST_DAY = date(2024, 9, 16)
+
+# The clock QH's time and sales timestamps and request windows are on (see the module docstring).
+QH_CLOCK = ZoneInfo("Europe/London")
+
+
+def to_utc(timestamps: pd.Series) -> pd.Series:
+    """QH time and sales `timestamp`s (unix ms on London wall-clock time) as true UTC. The repeated hour when London
+    leaves BST (a Sunday, 01:00-02:00, when neither exchange trades) has no single answer and comes out NaT."""
+    wall = pd.to_datetime(timestamps, unit="ms")
+    return wall.dt.tz_localize(QH_CLOCK, ambiguous="NaT", nonexistent="shift_forward").dt.tz_convert("UTC")
 
 
 @dataclass(frozen=True)
@@ -71,14 +87,14 @@ def instrument_codes(root: str, contracts: list[str]) -> list[str]:
 
 
 def _segments(s: Session, d: date) -> list[tuple[str, str, str]]:
-    """The session of trade date `d` as (UTC date, start, end) pieces split at UTC midnight."""
+    """The session of trade date `d` as (date, start, end) pieces on QH's clock (London), split at London midnight."""
     start = datetime.combine(d, time(0), s.tz) - timedelta(hours=s.shift)
     end = start + timedelta(days=1)
-    start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    start, end = start.astimezone(QH_CLOCK), end.astimezone(QH_CLOCK)
     out = []
     cur = start
     while cur < end:
-        stop = min(end, datetime.combine(cur.date() + timedelta(days=1), time(0), timezone.utc))
+        stop = min(end, datetime.combine(cur.date() + timedelta(days=1), time(0), QH_CLOCK))
         last = stop - timedelta(seconds=1)
         out.append((cur.date().isoformat(), cur.strftime("%H:%M:%S"), last.strftime("%H:%M:%S")))
         cur = stop
@@ -103,14 +119,14 @@ def summarise(fills: list[dict], root: str, code: str, d: date) -> DayFlow:
     if not fills:
         return EMPTY
     f = pd.DataFrame(fills, columns=["timestamp", "price", "qty", "side"])
-    t = pd.to_datetime(f["timestamp"], unit="ms", utc=True).dt.tz_convert(s.tz)
+    t = to_utc(f["timestamp"]).dt.tz_convert(s.tz)
     f = f[((t + pd.Timedelta(hours=s.shift)).dt.date == d).to_numpy()]
     if f.empty:
         return EMPTY
     o = f.groupby(["timestamp", "side"], sort=False).agg(qty=("qty", "sum"), prices=("price", "nunique")).reset_index()
     signed = o["qty"] * o["side"].clip(-1, 1)  # side 0 (unknown aggressor) counts nowhere
     large, block = SIZES[root][kind(code)]
-    clock = pd.to_datetime(o["timestamp"], unit="ms", utc=True).dt.tz_convert(s.tz).dt.time
+    clock = to_utc(o["timestamp"]).dt.tz_convert(s.tz).dt.time
     in_window = ((clock >= s.settle_from) & (clock < s.settle_to)).to_numpy()
     return DayFlow(
         large=int(signed[o["qty"] >= large].sum()),

@@ -1,5 +1,5 @@
 // QH strategy codes the Distribution view takes, listed so they can be searched by name: "wti spread c2",
-// "brent fly dec26", "clbzz 1-2". Generic codes are by slot (CL1-2), running codes by contract (CLZ26-F27); the
+// "brent fly dec26", "clbzz 1-2", "wti 3m fly c1". 3- and 6-month structures space their legs (CL1-4-7, COZ26-M27). Generic codes are by slot (CL1-2), running codes by contract (CLZ26-F27); the
 // leg count is the structure (backend/app/routers/curve_lab_2_distribution.py).
 
 import type { CurveLab2Mode } from "@/lib/curve-lab-2-api"
@@ -27,6 +27,16 @@ const STRUCTURES = [
   { legs: 4, label: "dfly", aliases: ["dfly", "double", "doublefly", "condor"] },
 ]
 
+/** Months between legs: adjacent, then 3- and 6-month structures ("CL1-4-7", "COZ26-M27"). The single-leg
+ * outright has no spacing, so it is only listed once. */
+const SPACINGS = [
+  { n: 1, tag: "", aliases: [] as string[] },
+  { n: 3, tag: "3M ", aliases: ["3m", "3ms", "3mf", "3mdf", "quarterly", "quarter"] },
+  { n: 6, tag: "6M ", aliases: ["6m", "6ms", "6mf", "6mdf", "semiannual", "half"] },
+]
+/** Generic slots the backend accepts (MAX_SLOT in curve_lab_2_distribution.py); a spaced structure's back leg may reach it. */
+const MAX_SLOT = 36
+
 const MONTH_CODES = "FGHJKMNQUVXZ"
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 const GENERIC_SLOTS = 24
@@ -40,32 +50,38 @@ const keyOf = (iso: string) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5
 /** Every adjacent-leg code for the mode: generic over c1…c24, running over the contracts trading in the range. */
 export function strategySuggestions(mode: CurveLab2Mode, start: string, end: string): StrategySuggestion[] {
   const out: StrategySuggestion[] = []
-  for (const s of STRUCTURES) {
-    for (const p of PRODUCTS) {
-      if (mode === "GD") {
-        for (let k = 1; k + s.legs - 1 <= GENERIC_SLOTS; k++) {
-          const slots = Array.from({ length: s.legs }, (_, i) => k + i)
-          const legs = slots.map((n) => `c${n}`).join("-")
-          out.push({
-            code: `${p.root}${slots.join("-")}`,
-            label: `${p.label} ${s.label} ${legs}`,
-            words: [`${p.root}${slots.join("-")}`.toLowerCase(), ...p.aliases, ...s.aliases, legs, ...slots.map((n) => `c${n}`), String(k), slots.join("-")],
-            lead: [`c${k}`, String(k)],
-          })
-        }
-      } else {
-        if (!start || !end) continue
-        const first = keyOf(start)
-        const last = keyOf(end) + AHEAD_MONTHS
-        for (let k = first; k + s.legs - 1 <= last; k++) {
-          const keys = Array.from({ length: s.legs }, (_, i) => k + i)
-          const code = `${p.root}${keys.map(tenor).join("-")}`
-          out.push({
-            code,
-            label: `${p.label} ${s.label} ${keys.map(monthName).join(" / ")}`,
-            words: [code.toLowerCase(), ...p.aliases, ...s.aliases, ...keys.map((x) => tenor(x).toLowerCase()), ...keys.map((x) => monthName(x).toLowerCase()), keys.map(tenor).join("-").toLowerCase()],
-            lead: [tenor(k).toLowerCase(), monthName(k).toLowerCase()],
-          })
+  for (const sp of SPACINGS) {
+    for (const s of STRUCTURES) {
+      if (s.legs === 1 && sp.n > 1) continue
+      const aliases = [...s.aliases, ...sp.aliases]
+      const label = `${sp.tag}${s.label}`
+      for (const p of PRODUCTS) {
+        if (mode === "GD") {
+          const lastSlot = sp.n === 1 ? GENERIC_SLOTS : MAX_SLOT
+          for (let k = 1; k <= GENERIC_SLOTS && k + (s.legs - 1) * sp.n <= lastSlot; k++) {
+            const slots = Array.from({ length: s.legs }, (_, i) => k + i * sp.n)
+            const legs = slots.map((n) => `c${n}`).join("-")
+            out.push({
+              code: `${p.root}${slots.join("-")}`,
+              label: `${p.label} ${label} ${legs}`,
+              words: [`${p.root}${slots.join("-")}`.toLowerCase(), ...p.aliases, ...aliases, legs, ...slots.map((n) => `c${n}`), String(k), slots.join("-")],
+              lead: [`c${k}`, String(k)],
+            })
+          }
+        } else {
+          if (!start || !end) continue
+          const first = keyOf(start)
+          const last = keyOf(end) + AHEAD_MONTHS
+          for (let k = first; k + (s.legs - 1) * sp.n <= last; k++) {
+            const keys = Array.from({ length: s.legs }, (_, i) => k + i * sp.n)
+            const code = `${p.root}${keys.map(tenor).join("-")}`
+            out.push({
+              code,
+              label: `${p.label} ${label} ${keys.map(monthName).join(" / ")}`,
+              words: [code.toLowerCase(), ...p.aliases, ...aliases, ...keys.map((x) => tenor(x).toLowerCase()), ...keys.map((x) => monthName(x).toLowerCase()), keys.map(tenor).join("-").toLowerCase()],
+              lead: [tenor(k).toLowerCase(), monthName(k).toLowerCase()],
+            })
+          }
         }
       }
     }

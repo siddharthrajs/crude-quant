@@ -51,15 +51,14 @@ function mergeLegs(...groups: Leg[][]): Leg[] {
   return [...byItem.entries()].filter(([, weight]) => Math.abs(weight) > 1e-9).map(([item, weight]) => ({ item, weight }))
 }
 
-/** N-month spread starting at `tenor`: the live `1MS` instrument when N is 1 and one is quoted, else OUT(tenor+N) − OUT(tenor). */
+/** N-month spread starting at `tenor`, front minus back like the quoted spreads: the live `{N}MS` instrument when
+ * one is quoted (every 1MS, Brent's quarterly 3MS and half-yearly 6MS), else OUT(tenor) − OUT(tenor+N). */
 function spreadLegs(product: string, tenor: string, n: number, instruments: InstrumentRecord[]): Leg[] | null {
-  if (n === 1) {
-    const direct = findInstrument(product, "1MS", `${tenor}-${addMonths(tenor, 1)}`, instruments)
-    if (direct) return [{ item: direct.item, weight: 1 }]
-  }
+  const direct = findInstrument(product, `${n}MS`, `${tenor}-${addMonths(tenor, n)}`, instruments)
+  if (direct) return [{ item: direct.item, weight: 1 }]
   const near = outrightItem(product, tenor, instruments)
   const far = outrightItem(product, addMonths(tenor, n), instruments)
-  return near && far ? [{ item: near, weight: -1 }, { item: far, weight: 1 }] : null
+  return near && far ? [{ item: near, weight: 1 }, { item: far, weight: -1 }] : null
 }
 
 /** N-month fly centered at `tenor`: the live `FLY` instrument (the market's own "1-month fly") when N is 1 and one is quoted, else spread(tenor,N) − spread(tenor+N,N). */

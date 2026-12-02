@@ -47,17 +47,32 @@ MAX_DEPTH = 24
 # Settlement days in one request (~20 years), to bound the response.
 MAX_DAYS = 5000
 
-# Weights across adjacent contracts, from the front leg. DFly12 is Fly(T) - 2*Fly(T+1).
+def _spaced(weights: tuple[int, ...], n: int) -> tuple[int, ...]:
+    """The same structure with its legs N months apart: (1, -2, 1) every 3 months is (1, 0, 0, -2, 0, 0, 1)."""
+    out: list[int] = []
+    for i, w in enumerate(weights):
+        out += [w] if i == 0 else [0] * (n - 1) + [w]
+    return tuple(out)
+
+
+# Weights across adjacent contracts, from the front leg. DFly12 is Fly(T) - 2*Fly(T+1). The 3- and 6-month
+# structures carry zero weights on the months between their legs, so every consumer keeps reading point k's legs
+# as refs[k : k + len(weights)].
 STRATEGIES: dict[str, tuple[str, tuple[int, ...]]] = {
     "outright": ("Outright", (1,)),
     "spread": ("Spread", (1, -1)),
     "fly": ("Fly", (1, -2, 1)),
     "dfly": ("DFly", (1, -3, 3, -1)),
     "dfly12": ("1:2 DFly", (1, -4, 5, -2)),
+    **{
+        f"{kind}{n}": (f"{n}M {label}", _spaced(w, n))
+        for n in (3, 6)
+        for kind, label, w in (("spread", "Spread", (1, -1)), ("fly", "Fly", (1, -2, 1)), ("dfly", "DFly", (1, -3, 3, -1)))
+    },
 }
 
 Product = Literal["CL", "CO", "WTCLCO"]
-StrategyId = Literal["outright", "spread", "fly", "dfly", "dfly12"]
+StrategyId = Literal["outright", "spread", "fly", "dfly", "dfly12", "spread3", "fly3", "dfly3", "spread6", "fly6", "dfly6"]
 Price = Literal["settle", "close"]
 Legs = Literal["outright", "spread"]
 
@@ -98,9 +113,10 @@ async def _spread_quotes(product: str, codes: set[str], start: date, end: date) 
 
 
 def _weighted(values: list[float | None], weights: tuple[int, ...]) -> float | None:
-    if any(v is None for v in values):
+    """Weighted sum; a zero-weight leg (a month between a spaced structure's legs) may be missing."""
+    if any(v is None and w for w, v in zip(weights, values)):
         return None
-    return round(sum(w * v for w, v in zip(weights, values)), 6)
+    return round(sum(w * v for w, v in zip(weights, values) if w), 6)
 
 
 @router.get("/meta")

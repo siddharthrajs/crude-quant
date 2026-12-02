@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { useAuth } from "@/hooks/use-auth"
-import type { CurveLab2Curves, CurveLab2Product, CurveLab2Strategy } from "@/lib/curve-lab-2-api"
+import { strategyText, type CurveLab2Curves, type CurveLab2Product, type CurveLab2Strategy } from "@/lib/curve-lab-2-api"
 import { corrAt, matchedColumn, pointSeries, rollingCorr, sharedDates, type CorrAlign, type CorrBasis } from "@/lib/rolling-corr"
 import { combine, contractSeries, diff, EG_CRITICAL, legExposure, lotRatio, oneLotRatio, reversion, rollingBands, rollingHedge, stdev, type HedgeFit } from "@/lib/pair-trade"
 import { CombinationChart, HedgeRatioChart, PairChart, SlotStrip } from "./correlation-charts"
@@ -253,7 +253,7 @@ export function CorrelationsView() {
 
   const strategyOptions = (meta?.strategies ?? []).map((s) => (
     <option key={s.id} value={s.id}>
-      {s.label} ({s.weights.join(":")})
+      {strategyText(s)}
     </option>
   ))
   const productOptions = products.map((p) => (

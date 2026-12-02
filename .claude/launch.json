@@ -12,6 +12,34 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "frontend", "run", "dev"],
       "port": 5173
+    },
+    {
+      "name": "backend-alt",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "backend\\.venv\\Scripts\\python.exe C:\\Users\\S737E~1.SIR\\AppData\\Local\\Temp\\claude\\09f8123f1e8143d0\\9af4146b-98d9-44db-b04d-db0352f76f99\\scratchpad\\alt_server.py"],
+      "port": 8002,
+      "autoPort": false
+    },
+    {
+      "name": "frontend-alt",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "set VITE_API_URL=http://127.0.0.1:8002&& npm --prefix frontend run dev -- --port 5175 --strictPort"],
+      "port": 5175,
+      "autoPort": false
+    },
+    {
+      "name": "backend-verify",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "backend\\.venv\\Scripts\\python.exe C:\\Users\\S737E~1.SIR\\AppData\\Local\\Temp\\claude\\b3d5f7be0c9ee563\\aef815fc-fb8e-45f3-9f8b-db1bd38ef767\\scratchpad\\verify_backend.py backend"],
+      "port": 8003,
+      "autoPort": false
+    },
+    {
+      "name": "frontend-verify",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "set VITE_API_URL=http://127.0.0.1:8003&& npm --prefix frontend run dev -- --port 5176 --strictPort"],
+      "port": 5176,
+      "autoPort": false
     }
   ]
 }

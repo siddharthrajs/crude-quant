@@ -217,6 +217,71 @@ def build_dfly12_structures(records: list[dict]) -> list[Structure]:
     return structures
 
 
+SPACINGS = (3, 6)
+_MONTHS = "FGHJKMNQUVXZ"
+
+
+def _abs_month(tenor: str) -> int:
+    return int(tenor[1:]) * 12 + _MONTHS.index(tenor[0])
+
+
+def _tenor(absolute: int) -> str:
+    return f"{_MONTHS[absolute % 12]}{absolute // 12 % 100:02d}"
+
+
+def _combine(*parts: tuple[float, dict[str, float]]) -> dict[str, float]:
+    """coef * legs summed per item; a leg two parts share, wing to wing, nets out and is dropped."""
+    out: dict[str, float] = {}
+    for coef, legs in parts:
+        for item, weight in legs.items():
+            out[item] = out.get(item, 0.0) + coef * weight
+    return {item: w for item, w in out.items() if abs(w) > 1e-9}
+
+
+def build_spaced_structures(records: list[dict]) -> list[Structure]:
+    """3- and 6-month spreads, flies and double-flies for every live product.
+
+    N-month spread at T = OUT(T) - OUT(T+N), front minus back like the quoted 1MS; the quoted `{N}MS`
+    instrument stands in for it wherever the feed has one (Brent's quarterly 3MS and half-yearly 6MS),
+    so the curve runs past the last listed outright. Fly(T) = Spread(T) - Spread(T+N) and
+    DFly(T) = Fly(T) - Fly(T+N), each built straight off feed items and labelled by its front month T.
+    Kinds are "3ms"/"3mf"/"3mdf" and "6ms"/"6mf"/"6mdf"; a quoted spread is a one-leg structure.
+    """
+    by_product: dict[str, list[dict]] = {}
+    for record in records:
+        by_product.setdefault(record["product"], []).append(record)
+
+    structures = []
+    for product, recs in by_product.items():
+        outrights = {_abs_month(r["tenor"]): r["item"] for r in recs if r["instrument_type"] == "OUTRIGHT"}
+        for n in SPACINGS:
+            quoted: dict[int, str] = {}
+            for r in recs:
+                if r["instrument_type"] != f"{n}MS":
+                    continue
+                front, back = (_abs_month(t) for t in r["tenor"].split("-"))
+                if back - front == n:
+                    quoted[front] = r["item"]
+
+            spreads: dict[int, dict[str, float]] = {t: {item: 1.0} for t, item in quoted.items()}
+            for t, item in outrights.items():
+                if t not in spreads and t + n in outrights:
+                    spreads[t] = {item: 1.0, outrights[t + n]: -1.0}
+            flies = {t: _combine((1, s), (-1, spreads[t + n])) for t, s in spreads.items() if t + n in spreads}
+            dflies = {t: _combine((1, f), (-1, flies[t + n])) for t, f in flies.items() if t + n in flies}
+
+            for code, kind, by_tenor in ((f"{n}MS", f"{n}ms", spreads), (f"{n}MF", f"{n}mf", flies), (f"{n}MDF", f"{n}mdf", dflies)):
+                for t in sorted(by_tenor):
+                    structures.append(Structure(
+                        id=f"{product}:{code}:{_tenor(t)}",
+                        label=_tenor(t),
+                        legs=[Leg(item=item, weight=w) for item, w in by_tenor[t].items()],
+                        product=product,
+                        kind=kind,
+                    ))
+    return structures
+
+
 def build_fly_structures(records: list[dict]) -> list[Structure]:
     """For products the feed quotes no flies for, one 1-month fly per adjacent pair of 1-month spreads.
 

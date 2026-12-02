@@ -10,7 +10,7 @@
     "Brent": {
       "display_name": "Brent",
       "enabled": true,
-      "front_tenor": "Z26",
+      "front_tenor": "G27",
       "instruments": [
         {
           "tenor": "Z26",
@@ -277,13 +277,97 @@
           "instrument_type": "FLY",
           "label": "Z27",
           "enabled": true
+        },
+        {
+          "tenor": "H27-M27",
+          "instrument_id": "16093329462819158337",
+          "instrument_type": "3MS",
+          "label": "H27",
+          "enabled": true
+        },
+        {
+          "tenor": "M27-U27",
+          "instrument_id": "12023243493126803691",
+          "instrument_type": "3MS",
+          "label": "M27",
+          "enabled": true
+        },
+        {
+          "tenor": "U27-Z27",
+          "instrument_id": "15422824483015104539",
+          "instrument_type": "3MS",
+          "label": "U27",
+          "enabled": true
+        },
+        {
+          "tenor": "Z27-H28",
+          "instrument_id": "7826990944678066504",
+          "instrument_type": "3MS",
+          "label": "Z27",
+          "enabled": true
+        },
+        {
+          "tenor": "H28-M28",
+          "instrument_id": "10283742989103957595",
+          "instrument_type": "3MS",
+          "label": "H28",
+          "enabled": true
+        },
+        {
+          "tenor": "M28-U28",
+          "instrument_id": "7184863952810298608",
+          "instrument_type": "3MS",
+          "label": "M28",
+          "enabled": true
+        },
+        {
+          "tenor": "U28-Z28",
+          "instrument_id": "11480846708747251789",
+          "instrument_type": "3MS",
+          "label": "U28",
+          "enabled": true
+        },
+        {
+          "tenor": "M27-Z27",
+          "instrument_id": "645301441935578126",
+          "instrument_type": "6MS",
+          "label": "M27",
+          "enabled": true
+        },
+        {
+          "tenor": "Z27-M28",
+          "instrument_id": "16200307828107976180",
+          "instrument_type": "6MS",
+          "label": "Z27",
+          "enabled": true
+        },
+        {
+          "tenor": "M28-Z28",
+          "instrument_id": "5966581809239828068",
+          "instrument_type": "6MS",
+          "label": "M28",
+          "enabled": true
+        },
+        {
+          "tenor": "Z28-M29",
+          "instrument_id": "17007955212335367998",
+          "instrument_type": "6MS",
+          "label": "Z28",
+          "enabled": true
+        },
+        {
+          "tenor": "M29-Z29",
+          "instrument_id": "4277199018758955352",
+          "instrument_type": "6MS",
+          "label": "M29",
+          "enabled": true
         }
       ]
     },
     "CLBZZ": {
       "display_name": "CLBZZ",
       "enabled": true,
-      "front_tenor": "Z26",
+      "front_tenor": "G27",
       "instruments": [
         {
           "tenor": "Z26",
@@ -759,6 +843,55 @@
           "instrument_id": "14635858895802937622",
           "instrument_type": "FLY",
           "label": "Z27",
+          "enabled": true
+        },
+        {
+          "tenor": "H27-M27",
+          "instrument_id": "653561190444981250",
+          "instrument_type": "3MS",
+          "label": "H27",
+          "enabled": true
+        },
+        {
+          "tenor": "M27-U27",
+          "instrument_id": "16818163113491460681",
+          "instrument_type": "3MS",
+          "label": "M27",
+          "enabled": true
+        },
+        {
+          "tenor": "U27-Z27",
+          "instrument_id": "11388538612386090034",
+          "instrument_type": "3MS",
+          "label": "U27",
+          "enabled": true
+        },
+        {
+          "tenor": "Z27-H28",
+          "instrument_id": "2338825573742612160",
+          "instrument_type": "3MS",
+          "label": "Z27",
+          "enabled": true
+        },
+        {
+          "tenor": "H28-M28",
+          "instrument_id": "13826775641527287601",
+          "instrument_type": "3MS",
+          "label": "H28",
+          "enabled": true
+        },
+        {
+          "tenor": "M28-U28",
+          "instrument_id": "10076234068469472000",
+          "instrument_type": "3MS",
+          "label": "M28",
+          "enabled": true
+        },
+        {
+          "tenor": "U28-Z28",
+          "instrument_id": "8466832218290545537",
+          "instrument_type": "3MS",
+          "label": "U28",
           "enabled": true
         }
       ]

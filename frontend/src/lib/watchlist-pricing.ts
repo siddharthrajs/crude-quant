@@ -1,6 +1,6 @@
 // Live pricing for a watchlist combination. The deferred outright quotes are wide (a CLBZZ K27 can be 0.40 wide)
 // and a combination sums the width of every leg, so pricing a fly off outright mids is both far off and jumpy.
-// The 1-month calendar spreads are quoted a tick or two wide with real size, and any combination whose weights
+// The calendar spreads (every 1-month, and Brent's quarterly 3-month and half-yearly 6-month) are quoted tight with real size, and any combination whose weights
 // sum to zero (a spread, fly, double-fly, or a sum of them) is exactly a weighted sum of those spreads:
 //
 //     sum_t w_t * P_t  =  sum_u c_u * (P_{u+1} - P_u),   c_u = sum of the weights of the months after u
@@ -17,6 +17,8 @@ import { toNumber, type Tick } from "@/lib/ticks"
 import type { WatchLeg } from "@/lib/watchlist-api"
 
 const MONTH_CODES = "FGHJKMNQUVXZ"
+/** Quoted spread widths tried, widest first. A quoted N-month spread is NEAR minus FAR like the 1MS. */
+const SPREAD_SPANS = [6, 3, 1]
 
 /** Months in a row are consecutive ranks: "K27" (May 2027) is 27*12 + 4, "M27" the next one. */
 const rankOf = (tenor: string) => Number(tenor.slice(1)) * 12 + MONTH_CODES.indexOf(tenor[0])
@@ -48,7 +50,7 @@ export function buildPricePlan(legs: readonly WatchLeg[], instruments: readonly 
   const spreads = new Map<string, string>()
   for (const i of instruments) {
     if (i.instrument_type === "OUTRIGHT") outrights.set(`${i.product}:${i.tenor}`, i.item)
-    else if (i.instrument_type === "1MS") spreads.set(`${i.product}:${i.tenor}`, i.item)
+    else if (/^\d+MS$/.test(i.instrument_type)) spreads.set(`${i.product}:${i.tenor}`, i.item)
   }
 
   const byProduct = new Map<string, WatchLeg[]>()
@@ -64,16 +66,34 @@ export function buildPricePlan(legs: readonly WatchLeg[], instruments: readonly 
     if (Math.abs(total) < 1e-9 && ordered.length >= 2) {
       const first = rankOf(ordered[0].tenor)
       const last = rankOf(ordered[ordered.length - 1].tenor)
+      const gap = (r: number) => ordered.filter((l) => rankOf(l.tenor) > r).reduce((sum, l) => sum + l.weight, 0)
       const built: PriceTerm[] = []
-      for (let r = first; r < last; r++) {
-        const weight = ordered.filter((l) => rankOf(l.tenor) > r).reduce((sum, l) => sum + l.weight, 0)
-        if (Math.abs(weight) < 1e-9) continue
-        const item = spreads.get(`${product}:${tenorOf(r)}-${tenorOf(r + 1)}`)
-        if (!item) {
+      for (let r = first; r < last; ) {
+        const weight = gap(r)
+        if (Math.abs(weight) < 1e-9) {
+          r++
+          continue
+        }
+        // A run of months that all carry the same weight is one N-month spread: take the widest quoted one
+        // that fits (Brent's 6MS, then 3MS, then the 1MS), so the combination has fewer legs and runs past
+        // the last month the 1-month spreads are quoted for.
+        let step = 0
+        for (const n of SPREAD_SPANS) {
+          if (r + n > last) continue
+          const item = spreads.get(`${product}:${tenorOf(r)}-${tenorOf(r + n)}`)
+          let flat = true
+          for (let k = 1; k < n && flat; k++) flat = Math.abs(gap(r + k) - weight) < 1e-9
+          if (item && flat) {
+            built.push({ item, weight: -weight })
+            step = n
+            break
+          }
+        }
+        if (!step) {
           built.length = 0
           break
         }
-        built.push({ item, weight: -weight })
+        r += step
       }
       if (built.length > 0) viaSpreads = built
     }
