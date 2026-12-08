@@ -1,7 +1,7 @@
 // Tenor-code arithmetic: a tenor is a futures month letter plus a 2-digit year, e.g. "X26" (Nov 2026).
 // Mirrors the backend's `MONTH_CODE` in `backend/app/lightstreamer/instruments.py` -- keep in sync.
 
-const MONTH_CODES = "FGHJKMNQUVXZ" // Jan..Dec
+export const MONTH_CODES = "FGHJKMNQUVXZ" // Jan..Dec
 
 /** Absolute month index (year*12+month) so tenor arithmetic never has to special-case a year rollover. */
 function toAbsoluteMonth(tenor: string): number | null {

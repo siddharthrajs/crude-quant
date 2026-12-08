@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { StrategyCombobox, type StrategyOption } from "@/components/positions/strategy-combobox"
+import { CUSTOM_STRATEGY_PREFIX, StrategySelect, TenorPicker, type StrategyOption } from "@/components/positions/strategy-tenor-picker"
 import { useLivePrice } from "@/components/positions/use-live-price"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -14,7 +14,7 @@ import { formatPrice } from "@/lib/format"
 import type { InstrumentRecord, StructureRecord } from "@/lib/api"
 import { createPosition, type BookMode, type Position, type Side } from "@/lib/positions-api"
 import type { RowStore } from "@/lib/row-store"
-import { resolveStrategy, strategyLabel, STRATEGY_CODES } from "@/lib/strategy-resolver"
+import { resolveStrategy, strategyLabel, STRATEGY_CODES, type Leg } from "@/lib/strategy-resolver"
 import type { Tick } from "@/lib/ticks"
 
 export interface AddPositionDialogProps {
@@ -91,7 +91,9 @@ function EntryPriceInput({ id, value, onChange }: { id: string; value: string; o
 export function AddPositionDialog({ open, onOpenChange, instruments, customStructures, tickStore, onCreated, mode = "live" }: AddPositionDialogProps) {
   const { token } = useAuth()
   const [product, setProduct] = useState("")
-  const [strategy, setStrategy] = useState<StrategyOption | null>(null)
+  // A standard strategy code ("1MF") or `custom:<id>`, picked separately from the tenor.
+  const [strategyKey, setStrategyKey] = useState<string | null>(null)
+  const [tenor, setTenor] = useState<string | null>(null)
   const [size, setSize] = useState("1")
   const [side, setSide] = useState<Side>("long")
   const [entryPrice, setEntryPrice] = useState("0.00")
@@ -123,31 +125,58 @@ export function AddPositionDialog({ open, onOpenChange, instruments, customStruc
     return [...new Set(listed)]
   }, [instruments, product])
 
-  // Every tenor x strategy-code combination that actually resolves to a live instrument, labeled
-  // "X26 1MF", plus the user's own custom structures under their own label. Only what's live is
-  // offered -- there's no point letting someone pick a strategy the desk can't currently price.
-  const strategyOptions = useMemo<StrategyOption[]>(() => {
-    if (!product) return []
-    const standard: StrategyOption[] = []
-    for (const tenor of tenors) {
-      for (const code of STRATEGY_CODES) {
-        const legs = resolveStrategy(code, product, tenor, instruments)
-        if (legs) standard.push({ key: `${tenor}:${code}`, label: strategyLabel(code, tenor), legs, tenor, code, isCustom: false })
+  // strategy code -> tenor -> legs, for every combination that resolves to live instruments. Only what's
+  // live is offered: there's no point letting someone pick a strategy the desk can't currently price.
+  const resolvable = useMemo(() => {
+    const map = new Map<string, Map<string, Leg[]>>()
+    if (!product) return map
+    for (const code of STRATEGY_CODES) {
+      const byTenor = new Map<string, Leg[]>()
+      for (const t of tenors) {
+        const legs = resolveStrategy(code, product, t, instruments)
+        if (legs) byTenor.set(t, legs)
       }
+      if (byTenor.size > 0) map.set(code, byTenor)
     }
-    const custom: StrategyOption[] = productStructures.map((s) => ({ key: s.id, label: s.label, legs: s.legs, tenor: null, code: s.id, isCustom: true }))
-    return [...standard, ...custom]
-  }, [product, tenors, instruments, productStructures])
+    return map
+  }, [product, tenors, instruments])
 
-  // Derived, not reset via an effect: a strategy picked under a since-changed product just stops
-  // being one of `strategyOptions` and reads as unpicked, with no state to keep in sync by hand.
-  const effectiveStrategy = strategy && strategyOptions.some((o) => o.key === strategy.key) ? strategy : null
+  const availableCodes = useMemo(() => new Set(resolvable.keys()), [resolvable])
+  const isCustom = strategyKey?.startsWith(CUSTOM_STRATEGY_PREFIX) ?? false
+
+  // Tenors the grid lets you click: those the chosen strategy prices at, or with no strategy yet, any
+  // tenor at least one strategy prices at.
+  const enabledTenors = useMemo(() => {
+    if (strategyKey && !isCustom) return new Set(resolvable.get(strategyKey)?.keys() ?? [])
+    return new Set([...resolvable.values()].flatMap((byTenor) => [...byTenor.keys()]))
+  }, [resolvable, strategyKey, isCustom])
+
+  // Derived, not reset via an effect: a pick that stops resolving (live curve rolled, product changed)
+  // just reads as unpicked, with no state to keep in sync by hand.
+  const effectiveStrategy = useMemo<StrategyOption | null>(() => {
+    if (!strategyKey) return null
+    if (strategyKey.startsWith(CUSTOM_STRATEGY_PREFIX)) {
+      const id = strategyKey.slice(CUSTOM_STRATEGY_PREFIX.length)
+      const s = productStructures.find((c) => c.id === id)
+      return s ? { key: s.id, label: s.label, legs: s.legs, tenor: null, code: s.id, isCustom: true } : null
+    }
+    const legs = tenor ? resolvable.get(strategyKey)?.get(tenor) : undefined
+    if (!tenor || !legs) return null
+    return { key: `${tenor}:${strategyKey}`, label: strategyLabel(strategyKey, tenor), legs, tenor, code: strategyKey, isCustom: false }
+  }, [strategyKey, tenor, resolvable, productStructures])
+
+  function pickStrategy(key: string) {
+    setStrategyKey(key)
+    // A tenor the new strategy can't price is cleared rather than silently swapped for another month.
+    if (!key.startsWith(CUSTOM_STRATEGY_PREFIX) && tenor && !resolvable.get(key)?.has(tenor)) setTenor(null)
+  }
 
   const livePrice = useLivePrice(effectiveStrategy?.legs ?? null, tickStore)
 
   function reset() {
     setProduct("")
-    setStrategy(null)
+    setStrategyKey(null)
+    setTenor(null)
     setSize("1")
     setSide("long")
     setEntryPrice("0.00")
@@ -213,11 +242,18 @@ export function AddPositionDialog({ open, onOpenChange, instruments, customStruc
         </DialogHeader>
 
         <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="add-position-product">Product</Label>
-              <Select value={product} onValueChange={(v) => setProduct(v as string)}>
-                <SelectTrigger id="add-position-product">
+              <Select
+                value={product}
+                onValueChange={(v) => {
+                  setProduct(v as string)
+                  setStrategyKey(null)
+                  setTenor(null)
+                }}
+              >
+                <SelectTrigger id="add-position-product" className="w-full">
                   <SelectValue>{(v: string) => products.find(([key]) => key === v)?.[1] ?? "Select a product"}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
@@ -232,7 +268,27 @@ export function AddPositionDialog({ open, onOpenChange, instruments, customStruc
 
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="add-position-strategy">Strategy</Label>
-              <StrategyCombobox id="add-position-strategy" options={strategyOptions} value={effectiveStrategy} onChange={setStrategy} disabled={!product} />
+              <StrategySelect
+                id="add-position-strategy"
+                value={strategyKey}
+                onChange={pickStrategy}
+                availableCodes={availableCodes}
+                customStructures={productStructures}
+                disabled={!product}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="add-position-tenor">Tenor</Label>
+              <TenorPicker
+                id="add-position-tenor"
+                tenors={tenors}
+                enabled={enabledTenors}
+                value={isCustom ? null : tenor}
+                onChange={setTenor}
+                disabled={!product || isCustom}
+                placeholder={!product ? "Pick a product first" : isCustom ? "Set by structure" : "Select a tenor"}
+              />
             </div>
           </div>
 
@@ -297,6 +353,7 @@ export function AddPositionDialog({ open, onOpenChange, instruments, customStruc
 
         <DialogFooter>
           <div className="mr-auto flex items-baseline gap-1.5 text-xs">
+            {effectiveStrategy && <span className="font-medium">{effectiveStrategy.label}</span>}
             <span className="text-muted-foreground">Live price</span>
             <span className="font-semibold text-primary tabular-nums">{livePrice === null ? "—" : formatPrice(livePrice, { kind: "decimal", decimals: 2 })}</span>
           </div>
