@@ -556,7 +556,7 @@
     "WTI": {
       "display_name": "WTI",
       "enabled": true,
-      "front_tenor": "X26",
+      "front_tenor": "F27",
       "instruments": [
         {
           "tenor": "X26",

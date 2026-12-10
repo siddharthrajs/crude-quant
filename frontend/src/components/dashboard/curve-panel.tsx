@@ -1,5 +1,6 @@
 import { useMemo } from "react"
-import { CurveChart } from "@/components/ui/curve-chart"
+import { Checkbox } from "@/components/ui/checkbox"
+import { CurveChart, type CurvePoint } from "@/components/ui/curve-chart"
 import { PanelActions, PanelContent, PanelHeader } from "@/components/ui/panel"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useWorkspacePanel } from "@/components/ui/workspace"
@@ -12,6 +13,9 @@ import { PRICE_FIELDS, type PriceField } from "@/lib/ticks"
 // The desk's own names for the feed's product keys, same as the Curves tab.
 const PRODUCT_LABELS: Record<string, string> = { WTI: "CL", Brent: "Brent", CLBZZ: "CLBZ" }
 const PRODUCT_ORDER = ["WTI", "Brent", "CLBZZ"]
+/** Jumbos: the quarterly contracts, Mar / Jun / Sep / Dec. A tenor starts with its front leg's month code ("Z26", "Z26-F27"). */
+const JUMBO_MONTHS = new Set(["H", "M", "U", "Z"])
+const jumbosOnly = (points: CurvePoint[]) => points.filter((p) => JUMBO_MONTHS.has(p.tenor[0] ?? ""))
 const EMPTY: CurveSeriesDef = { id: "", product: "", productLabel: "", type: "OUTRIGHT", legs: [] }
 
 function Pick<T extends string>({ value, options, onChange, label, width }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string; width: string }) {
@@ -54,8 +58,11 @@ export function CurvePanel() {
   const field: PriceField = PRICE_FIELDS.find((f) => f === savedField) ?? "tradePrice"
 
   const def = useMemo(() => series.find((s) => s.product === product && s.type === type) ?? EMPTY, [series, product, type])
-  const points = useCurvePoints(def, tickStore, field)
-  const settlePoints = useCurvePoints(def, tickStore, "settlementPrice")
+  const jumbos = panel.state.jumbos === true
+  const livePoints = useCurvePoints(def, tickStore, field)
+  const liveSettle = useCurvePoints(def, tickStore, "settlementPrice")
+  const points = useMemo(() => (jumbos ? jumbosOnly(livePoints) : livePoints), [jumbos, livePoints])
+  const settlePoints = useMemo(() => (jumbos ? jumbosOnly(liveSettle) : liveSettle), [jumbos, liveSettle])
   const label = def.id ? `${PRODUCT_LABELS[def.product] ?? def.productLabel} — ${CURVE_TYPE_LABELS[def.type]}` : "Curve"
 
   return (
@@ -66,6 +73,10 @@ export function CurvePanel() {
           <Pick label="Strategy" value={type} options={types} onChange={(v) => panel.setState({ type: v })} width="w-44" />
         </PanelActions>
         <PanelActions>
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs" title="Show only the Mar / Jun / Sep / Dec contracts (H, M, U, Z)">
+            <Checkbox checked={jumbos} onCheckedChange={(on) => panel.setState({ jumbos: on === true })} aria-label="Only Jumbos" />
+            Only Jumbos
+          </label>
           <FieldSelect value={field} onChange={(f) => panel.setState({ field: f })} />
         </PanelActions>
       </PanelHeader>

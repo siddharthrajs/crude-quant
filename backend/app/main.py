@@ -21,6 +21,7 @@ from app.routers.curve_lab_2 import router as curve_lab_2_router
 from app.routers.curve_lab_2_distribution import router as curve_lab_2_distribution_router
 from app.routers.curve_lab_2_roll import router as curve_lab_2_roll_router
 from app.routers.curve_lab_2_roll_flow import router as curve_lab_2_roll_flow_router
+from app.routers.curve_fitting import router as curve_fitting_router
 from app.routers.dd import router as dd_router
 from app.routers.manager import router as manager_router
 from app.routers.paper_positions import router as paper_positions_router
@@ -118,6 +119,7 @@ app.include_router(curve_lab_2_router)
 app.include_router(curve_lab_2_distribution_router)
 app.include_router(curve_lab_2_roll_router)
 app.include_router(curve_lab_2_roll_flow_router)
+app.include_router(curve_fitting_router)
 app.include_router(watchlist_router)
 app.include_router(quant_router)
 app.include_router(dd_router)

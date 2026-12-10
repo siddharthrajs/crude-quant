@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { CurvesTab } from "@/components/curves/curves-tab"
 import { CurveLab2Tab } from "@/components/curve-lab-2/curve-lab-2-tab"
+import { CurveFittingTab } from "@/components/curve-fitting/curve-fitting-tab"
 import { DashboardTab } from "@/components/dashboard/dashboard-tab"
 import { FundamentalsTab } from "@/components/fundamentals/fundamentals-tab"
 import { NewsImpactTab } from "@/components/news-impact/news-impact-tab"
@@ -17,6 +18,7 @@ const TABS = [
   { id: "dashboard", label: "Home" },
   { id: "curves", label: "Curves" },
   { id: "curve-lab-2", label: "Curve Lab 2" },
+  { id: "curve-fitting", label: "Curve Fitting" },
   { id: "fundamentals", label: "Fundamentals" },
   { id: "news-impact", label: "News Impact" },
   { id: "watchlist", label: "Watchlist" },
@@ -31,6 +33,7 @@ const TAB_SUBTITLES: Record<Tab, string> = {
   dashboard: "Live curve, news squawk, watchlist, positions and P&L — drag panels to arrange",
   curves: "Live forward curves — Lightstreamer feed",
   "curve-lab-2": "A strategy's forward curve, day by day through a date range — settlement, with the open dashed — QH Data API",
+  "curve-fitting": "Model fits of the settlement curve — PCA factors and every spread / fly scored against fair value — QH Data API",
   fundamentals: "Supply, demand and inventory fundamentals",
   "news-impact": "Panic bursts in front WTI / Brent traced to the headlines published after them, and the words those headlines share — QH time and sales",
   watchlist: "Saved combinations — live price against their base range",
@@ -46,6 +49,8 @@ export default function App() {
   // Mounts on first visit (it loads the whole burst table), then stays mounted like the other tabs.
   const [visitedNewsImpact, setVisitedNewsImpact] = useState(false)
   if (tab === "news-impact" && !visitedNewsImpact) setVisitedNewsImpact(true)
+  const [visitedCurveFitting, setVisitedCurveFitting] = useState(false)
+  if (tab === "curve-fitting" && !visitedCurveFitting) setVisitedCurveFitting(true)
   const canViewTeamJournals = user?.role === "manager" || user?.role === "admin"
   return (
     <div className="dark flex h-screen w-full flex-col bg-background text-foreground">
@@ -88,6 +93,10 @@ export default function App() {
 
       <div className={tab === "curve-lab-2" ? "min-h-0 flex-1" : "hidden"}>
         <CurveLab2Tab />
+      </div>
+
+      <div className={tab === "curve-fitting" ? "min-h-0 flex-1" : "hidden"}>
+        {visitedCurveFitting && <CurveFittingTab />}
       </div>
 
       <div className={tab === "fundamentals" ? "min-h-0 flex-1" : "hidden"}>

@@ -6,6 +6,7 @@
                                          settles over the set's life, and its resolution
     GET /api/fnd/facts/{date}?theme=     that day's fact sheet, and the items in it that mention the theme
     GET /api/fnd/scores?mode=            the backtest scores (score.compute)
+    GET /api/fnd/bias?date=              the fundamental bias table (bias.py): newest file, the previous one, all dates
     WS  /ws/fnd                          {"run_id", "run_date", "mode"} when a run is marked complete
 
 The push is the CNS news pattern (app/news.py): loading a run marks it complete, the fnd.runs trigger fires
@@ -23,6 +24,7 @@ import asyncpg
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 
 from app.config import settings
+from app.fundamentals.bias import latest
 from app.fundamentals.score import compute
 from app.ws import ConnectionManager
 
@@ -196,6 +198,13 @@ async def facts(report_date: dt.date, theme: str | None = None, mode: str | None
         return {"report_date": sheet.get("report_date"), "facts": sheet, "terms": terms, "matched": matched}
     finally:
         await c.close()
+
+
+@router.get("/api/fnd/bias")
+async def bias_table(date: str | None = None) -> dict:
+    """The newest bias table on or before `date` (files under bias/, see bias.py), the one before it, and all dates."""
+    cur, prev, dates = latest(date)
+    return {"table": cur, "prev": prev, "dates": dates}
 
 
 @router.get("/api/fnd/scores")

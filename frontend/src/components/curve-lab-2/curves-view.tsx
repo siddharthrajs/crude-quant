@@ -49,30 +49,57 @@ function padded(lo: number, hi: number): [number, number] {
 
 const round2 = (v: number) => String(Math.round(v * 100) / 100)
 
+/** Jumbos: the quarterly contracts, Mar / Jun / Sep / Dec (H, M, U, Z). */
+const JUMBO_MONTHS = new Set(["H", "M", "U", "Z"])
+
+/** The points drawn on a day: all of them, or with Only Jumbos those whose front leg is a quarterly contract. */
+function shownIndices(day: CurveLab2Day, jumbos: boolean): number[] {
+  const all = day.settle.map((_, k) => k)
+  return jumbos ? all.filter((k) => JUMBO_MONTHS.has(day.refs[k]?.[0] ?? "")) : all
+}
+
+/** A generic slot's name: c1, c2, … or, with Only Jumbos, the continuous jumbos J1, J2, … (the 1st, 2nd, … quarterly point that day). */
+const slotName = (n: number, jumbos: boolean) => `${jumbos ? "J" : "c"}${n + 1}`
+
+/** Picks are stored as "c3" in GD (a slot number) or a contract in RD; how one reads with the current toggle. */
+const pickName = (ref: string, mode: CurveLab2Mode, jumbos: boolean) => (mode === "GD" ? slotName(Number(ref.slice(1)) - 1, jumbos) : ref)
+
+/** The curve point a pick lands on that day, or -1. GD: the nth point (with Only Jumbos the nth jumbo, so it rolls jumbo to
+ * jumbo); RD: that contract while it is on the curve (and, with Only Jumbos, a jumbo). */
+function pickIndex(day: CurveLab2Day, ref: string, mode: CurveLab2Mode, jumbos: boolean): number {
+  const ks = shownIndices(day, jumbos)
+  if (mode === "GD") return ks[Number(ref.slice(1)) - 1] ?? -1
+  const k = day.refs.indexOf(ref)
+  return ks.includes(k) ? k : -1
+}
+
+const shownValues = (day: CurveLab2Day, jumbos: boolean) => shownIndices(day, jumbos).flatMap((k) => [day.settle[k], day.open[k] ?? null])
+
 /** The y-range holding still across the whole range, 2nd–98th percentile. */
-function rangeDomainOf(data: CurveLab2Curves | null): [number, number] | undefined {
+function rangeDomainOf(data: CurveLab2Curves | null, jumbos: boolean): [number, number] | undefined {
   if (!data) return undefined
   const values: number[] = []
-  for (const d of data.days) for (const v of [...d.settle, ...d.open]) if (v !== null) values.push(v)
+  for (const d of data.days) for (const v of shownValues(d, jumbos)) if (v !== null) values.push(v)
   if (values.length === 0) return undefined
   values.sort((a, b) => a - b)
   return padded(percentile(values, RANGE_PCT), percentile(values, 1 - RANGE_PCT))
 }
 
-function dayDomainOf(day: CurveLab2Day | null): [number, number] | undefined {
-  const values = day ? [...day.settle, ...day.open].filter((v): v is number => v !== null) : []
+function dayDomainOf(day: CurveLab2Day | null, jumbos: boolean): [number, number] | undefined {
+  const values = day ? shownValues(day, jumbos).filter((v): v is number => v !== null) : []
   return values.length ? padded(Math.min(...values), Math.max(...values)) : undefined
 }
 
 /** A day's settle and open curves. Axis: the mode's label on top, the other one under it (GD: c3 over G27, RD: G27 over c3). */
-function curvePoints(day: CurveLab2Day | null, mode: CurveLab2Mode): { settlePoints: CurvePoint[]; openPoints: CurvePoint[] } {
+function curvePoints(day: CurveLab2Day | null, mode: CurveLab2Mode, jumbos: boolean): { settlePoints: CurvePoint[]; openPoints: CurvePoint[] } {
   if (!day) return { settlePoints: [], openPoints: [] }
-  const slot = (k: number) => `c${k + 1}`
+  const ks = shownIndices(day, jumbos)
+  const slot = (k: number) => slotName(ks.indexOf(k), jumbos)
   const label = (k: number) => (mode === "GD" ? slot(k) : day.refs[k])
   const sublabel = (k: number) => (mode === "GD" ? day.refs[k] : slot(k))
   return {
-    settlePoints: day.settle.map<CurvePoint>((v, k) => ({ tenor: label(k), sublabel: sublabel(k), value: v })),
-    openPoints: day.open.map<CurvePoint>((v, k) => ({ tenor: label(k), value: v })),
+    settlePoints: ks.map<CurvePoint>((k) => ({ tenor: label(k), sublabel: sublabel(k), value: day.settle[k] })),
+    openPoints: ks.filter((k) => k < day.open.length).map<CurvePoint>((k) => ({ tenor: label(k), value: day.open[k] })),
   }
 }
 
@@ -141,9 +168,11 @@ interface Persisted {
   relBands: RelBands
   /** Rolling band lookback, trading days. */
   relWindow: number
+  /** Curve charts show only the quarterly (H, M, U, Z) points. */
+  onlyJumbos: boolean
 }
 
-const DEFAULTS: Persisted = { product: "CL", strategy: "spread", refProduct: "", refStrategy: "outright", ref2Product: "", ref2Strategy: "", mode: "GD", price: "settle", legs: "", start: "", end: "", depth: 12, yScale: "range", yMin: "", yMax: "", speedMs: 200, picks: { GD: [], RD: [] }, relView: "level", relByYear: false, relBands: "range", relWindow: 60 }
+const DEFAULTS: Persisted = { product: "CL", strategy: "spread", refProduct: "", refStrategy: "outright", ref2Product: "", ref2Strategy: "", mode: "GD", price: "settle", legs: "", start: "", end: "", depth: 20, yScale: "range", yMin: "", yMax: "", speedMs: 200, picks: { GD: [], RD: [] }, relView: "level", relByYear: false, relBands: "range", relWindow: 60, onlyJumbos: false }
 
 function loadPersisted(): Persisted {
   try {
@@ -216,10 +245,11 @@ export function CurvesView() {
   const ref2ByDate = useMemo(() => new Map((ref2.data?.days ?? []).map((d) => [d.date, d])), [ref2.data])
   const ref2Day = day && ref2Strategy ? (ref2ByDate.get(day.date) ?? null) : null
 
-  const rangeDomain = useMemo(() => rangeDomainOf(data), [data])
-  const refRangeDomain = useMemo(() => rangeDomainOf(ref.data), [ref.data])
-  const ref2RangeDomain = useMemo(() => rangeDomainOf(ref2.data), [ref2.data])
-  const dayDomain = () => dayDomainOf(day)
+  const jumbos = state.onlyJumbos
+  const rangeDomain = useMemo(() => rangeDomainOf(data, jumbos), [data, jumbos])
+  const refRangeDomain = useMemo(() => rangeDomainOf(ref.data, jumbos), [ref.data, jumbos])
+  const ref2RangeDomain = useMemo(() => rangeDomainOf(ref2.data, jumbos), [ref2.data, jumbos])
+  const dayDomain = () => dayDomainOf(day, jumbos)
 
   const yMin = Number(state.yMin)
   const yMax = Number(state.yMax)
@@ -249,19 +279,20 @@ export function CurvesView() {
     setManual([mid - half, mid + half])
   }
 
-  const { settlePoints, openPoints } = useMemo(() => curvePoints(day, state.mode), [day, state.mode])
-  const refPoints = useMemo(() => curvePoints(refDay, state.mode), [refDay, state.mode])
-  const ref2Points = useMemo(() => curvePoints(ref2Day, state.mode), [ref2Day, state.mode])
+  const { settlePoints, openPoints } = useMemo(() => curvePoints(day, state.mode, jumbos), [day, state.mode, jumbos])
+  const refPoints = useMemo(() => curvePoints(refDay, state.mode, jumbos), [refDay, state.mode, jumbos])
+  const ref2Points = useMemo(() => curvePoints(ref2Day, state.mode, jumbos), [ref2Day, state.mode, jumbos])
 
   // Contracts that can be picked: GD the generic slots on the curve; RD every contract that is a point's front leg
   // on some day of the range, in delivery order.
   const options = useMemo(() => {
     if (!data) return []
-    if (state.mode === "GD") return Array.from({ length: Math.max(0, ...data.days.map((d) => d.settle.length)) }, (_, k) => `c${k + 1}`)
+    if (state.mode === "GD") return Array.from({ length: Math.max(0, ...data.days.map((d) => shownIndices(d, jumbos).length)) }, (_, k) => `c${k + 1}`)
     const seen = new Set<string>()
-    for (const d of data.days) for (const r of d.refs.slice(0, d.settle.length)) seen.add(r)
+    for (const d of data.days) for (const k of shownIndices(d, jumbos)) seen.add(d.refs[k])
     return [...seen]
-  }, [data, state.mode])
+  }, [data, state.mode, jumbos])
+  const name = (ref: string) => pickName(ref, state.mode, jumbos)
 
   const picks = state.picks[state.mode]
   const setPicks = (next: Pick[]) => patch({ picks: { ...state.picks, [state.mode]: next } })
@@ -277,8 +308,8 @@ export function CurvesView() {
   }
   const pickLegs = (ref: string) => {
     if (!day || !data) return ref
-    const k = state.mode === "GD" ? Number(ref.slice(1)) - 1 : day.refs.indexOf(ref)
-    return k >= 0 && k < day.settle.length ? `${day.date}: ${legsText(day.refs.slice(k, k + nLegs), data.weights)}` : `${ref}: not on the curve on ${day.date}`
+    const k = pickIndex(day, ref, state.mode, jumbos)
+    return k >= 0 ? `${day.date}: ${legsText(day.refs.slice(k, k + nLegs), data.weights)}` : `${name(ref)}: not on the curve on ${day.date}`
   }
 
   // A pick's strategy on every day: GD the slot's value (rolling), RD that contract's value while it is on the curve.
@@ -286,8 +317,8 @@ export function CurvesView() {
     if (!data || picks.length === 0) return null
     const valueOf = (ref: string) =>
       data.days.map((d) => {
-        const k = state.mode === "GD" ? Number(ref.slice(1)) - 1 : d.refs.indexOf(ref)
-        return k >= 0 && k < d.settle.length ? d.settle[k] : null
+        const k = pickIndex(d, ref, state.mode, jumbos)
+        return k >= 0 ? d.settle[k] : null
       })
     const series = picks.map((p) => valueOf(p.ref))
     const coefs = picks.map((p) => (p.coef.trim() === "" ? NaN : Number(p.coef)))
@@ -297,7 +328,7 @@ export function CurvesView() {
       ? null
       : {
           key: "combo",
-          label: picks.map((p, i) => term(coefs[i], p.ref, i)).join(""),
+          label: picks.map((p, i) => term(coefs[i], pickName(p.ref, state.mode, jumbos), i)).join(""),
           color: 4,
           values: data.days.map((_, t) => {
             let sum = 0
@@ -309,16 +340,20 @@ export function CurvesView() {
             return Math.round(sum * 1e6) / 1e6
           }),
         }
-    const components: RelSeries[] = picks.map((p, i) => ({ key: `p${i}`, label: `${p.ref} ${data.strategy_label}`, color: i + 1, values: series[i] }))
+    const components: RelSeries[] = picks.map((p, i) => ({ key: `p${i}`, label: `${pickName(p.ref, state.mode, jumbos)} ${data.strategy_label}`, color: i + 1, values: series[i] }))
     return { dates: data.days.map((d) => d.date), combo, components, comboMissing }
-  }, [data, picks, state.mode])
+  }, [data, picks, state.mode, jumbos])
 
   // Where today's curve has each pick, to ring it in red; on the reference, the point starting from the same slot / contract.
   const highlight = useMemo(() => {
-    const at = (d: CurveLab2Day | null) =>
-      d ? picks.map((p) => (state.mode === "GD" ? Number(p.ref.slice(1)) - 1 : d.refs.indexOf(p.ref))).filter((k) => k >= 0 && k < d.settle.length) : []
+    // Indices into the points as drawn: with Only Jumbos a pick off the quarterly months is not on the chart.
+    const at = (d: CurveLab2Day | null) => {
+      if (!d) return []
+      const ks = shownIndices(d, jumbos)
+      return picks.map((p) => ks.indexOf(pickIndex(d, p.ref, state.mode, jumbos))).filter((i) => i >= 0)
+    }
     return { main: at(day), ref: at(refDay), ref2: at(ref2Day) }
-  }, [day, refDay, ref2Day, picks, state.mode])
+  }, [day, refDay, ref2Day, picks, state.mode, jumbos])
 
   // The day slider, also shown inside a full-screen chart (right padding clears its exit button).
   const sliderBar = (className = "") =>
@@ -493,6 +528,10 @@ export function CurvesView() {
             onChange={(e) => patch({ depth: Math.min(maxDepth, Math.max(1, Number(e.target.value) || 1)) })}
           />
         </label>
+        <label className="flex items-center gap-1.5" title="Curve charts show only the Mar / Jun / Sep / Dec contracts (H, M, U, Z); generic picks become continuous jumbos (J1 = the front jumbo each day)">
+          <input type="checkbox" checked={state.onlyJumbos} onChange={(e) => patch({ onlyJumbos: e.target.checked })} />
+          <span className="font-semibold">Only Jumbos</span>
+        </label>
         <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Y-axis">
           <span className="font-semibold">Y-axis</span>
           {Y_SCALES.map((y) => (
@@ -588,11 +627,11 @@ export function CurvesView() {
                 <select className={fieldClass} value={p.ref} onChange={(e) => setPick(i, { ref: e.target.value })} aria-label={`Contract ${i + 1}`} title={pickLegs(p.ref)}>
                   {(options.includes(p.ref) ? options : [p.ref, ...options]).map((o) => (
                     <option key={o} value={o}>
-                      {o}
+                      {name(o)}
                     </option>
                   ))}
                 </select>
-                <Button size="xs" variant="ghost" onClick={() => removePick(i)} aria-label={`Remove ${p.ref}`}>
+                <Button size="xs" variant="ghost" onClick={() => removePick(i)} aria-label={`Remove ${name(p.ref)}`}>
                   ×
                 </Button>
               </span>

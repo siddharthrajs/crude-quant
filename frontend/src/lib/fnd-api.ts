@@ -214,3 +214,39 @@ export function priceTest(t: ScenarioTest, refContract?: string): string | null 
 export const fmtDay = (iso: string | null | undefined) =>
   iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "—"
 export const fmtRange = (lo: number, hi: number) => `$${lo.toFixed(0)}–${hi.toFixed(0)}`
+
+// ---- fundamental bias table (backend/app/fundamentals/bias.py): one file per run, newest served
+
+export type BiasDirection = "bullish" | "bearish" | "neutral" | "conditional"
+export type Conviction = "low" | "medium" | "high" | "very-high"
+export const CONVICTIONS: Conviction[] = ["low", "medium", "high", "very-high"]
+
+export interface BiasRow {
+  key: string
+  instrument: string
+  /** Block heading in the tab (Brent, WTI, Arb, Products), filled in by the API. */
+  group?: string
+  direction: BiasDirection
+  bias: string
+  conviction: Conviction
+  rationale: string
+  drivers: string[]
+  risks: string
+}
+
+export interface BiasTable {
+  as_of: string
+  sources: string[]
+  summary: string
+  rows: BiasRow[]
+}
+
+export interface BiasResponse {
+  table: BiasTable | null
+  prev: BiasTable | null
+  dates: string[]
+}
+
+export async function getBias(date: string | null, signal?: AbortSignal): Promise<BiasResponse> {
+  return json(await fetch(`${API_URL}/api/fnd/bias${qs({ date })}`, { signal }))
+}

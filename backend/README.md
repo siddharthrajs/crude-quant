@@ -143,6 +143,19 @@ Then Claude writes `facts/<date>.json` from `bundles/<date>.txt` following
 .venv\Scripts\python -m app.fundamentals.score data\fundamentals\scores.json
 ```
 
+Last, the bias table for the dashboard's Fundamentals > Bias tab: direction and conviction (low / medium / high /
+very-high) on Brent and CL outright plus front (M1-M4), mid (M4-M12) and back (M12-M36) spreads, CL-BZ, GO and HO
+cracks and HOGO. `build` puts a curve snapshot from `qh_settlements` (level, 5- and 20-day change, 1-year
+percentile per segment) at the top of the bundle, ahead of the report pages:
+
+```
+.venv\Scripts\python -m app.fundamentals.bias build
+```
+
+Claude reads `bias_bundles/<date>.txt`, writes `bias/<date>.json` following `prompts/bias_table.md`, and checks it
+with `python -m app.fundamentals.bias check data\fundamentals\bias\<date>.json`. The tab shows the newest file
+(`GET /api/fnd/bias`) and marks what changed since the previous one; no restart needed.
+
 `load` reloads every run file in one transaction and resolves price tests from
 `qh_settlements`, so it is safe to re-run. Brent ranges and `brent_ref` tests
 are quoted on `REF_CONTRACT` in `app/fundamentals/common.py` (COF27, expires

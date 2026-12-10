@@ -70,4 +70,7 @@ this run's resolutions (including sets created today). `test_text` is required f
 sentence of the rule). Then rewrite `state.json` (apply_day does this) with everything you need for the next day (themes, open sets with
 their scenarios and latest forecasts, closed sets with outcomes) — keep it compact.
 
+After the last (newest) date of a live batch, also refresh the dashboard's bias table: run
+`python -m app.fundamentals.bias build` and follow `prompts/bias_table.md`. Skip it for backtest batches.
+
 When a batch of dates is done, reply with one short line per date: themes active, sets opened, sets resolved.
