@@ -2,8 +2,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
@@ -581,3 +581,53 @@ async def update_journal_notes(
     await db.refresh(entry)
     fields = {name: getattr(entry, name) for name in JournalEntryOut.model_fields if name != "owner_username"}
     return JournalEntryOut(**fields, owner_username=user.username)
+
+
+async def _remove_one(db: AsyncSession, position: PaperPosition) -> None:
+    """Takes an open position out of the book without writing a journal entry. Its fills go and the row is
+    hard-deleted -- unless an earlier partial exit already journaled against it (those rows point at it), in
+    which case it is retired as closed with no exit price or realized P&L instead."""
+    journaled = (
+        await db.execute(select(PaperTradeJournalEntry.id).where(PaperTradeJournalEntry.position_id == position.id).limit(1))
+    ).first() is not None
+    if journaled:
+        position.status = "closed"
+        position.closed_at = datetime.now(timezone.utc)
+        position.exit_price = None
+        position.realized_pnl = None
+        return
+    # Fills first, as a statement of its own: the ORM has no relationship between the two tables, so a
+    # unit-of-work delete of both could emit the position's DELETE first and trip the fills' foreign key.
+    await db.execute(sa_delete(PaperPositionFill).where(PaperPositionFill.position_id == position.id))
+    await db.delete(position)
+    await db.flush()
+
+
+@router.delete("/{position_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_position(
+    position_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """Removes an open position (and its linked team copy) as if it was never booked: nothing goes to the
+    trade journal. For fat-fingered or test entries; closing a real trade goes through `/close`."""
+    position = (await db.execute(select(PaperPosition).where(PaperPosition.id == position_id))).scalar_one_or_none()
+    book = None if position is None else (await db.execute(select(Book).where(Book.id == position.book_id))).scalar_one()
+    position = _position_edit_guard(position, book, user)
+    if position.status == "closed":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Position is already closed")
+
+    linked = None
+    if position.linked_position_id is not None:
+        linked = (await db.execute(select(PaperPosition).where(PaperPosition.id == position.linked_position_id))).scalar_one_or_none()
+    # The personal and team copies point at each other; unlink both before either row can go.
+    position.linked_position_id = None
+    if linked is not None:
+        linked.linked_position_id = None
+    await db.flush()
+
+    await _remove_one(db, position)
+    if linked is not None and linked.status != "closed":
+        await _remove_one(db, linked)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

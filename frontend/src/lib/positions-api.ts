@@ -145,6 +145,12 @@ export async function closePosition(token: string, id: number, exitPrice: number
   return res.json() as Promise<Position>
 }
 
+/** Removes an open position (and its linked team copy) outright -- nothing is written to the trade journal. */
+export async function deletePosition(token: string, id: number, mode: BookMode = "live"): Promise<void> {
+  const res = await fetch(`${basePath(mode)}/${id}`, { method: "DELETE", headers: authHeaders(token) })
+  if (!res.ok) return positionsError(res)
+}
+
 export async function getJournal(token: string, scope: BookScope, mode: BookMode = "live"): Promise<JournalEntry[]> {
   const res = await fetch(`${basePath(mode)}/journal?scope=${scope}`, { headers: authHeaders(token) })
   if (!res.ok) return positionsError(res)

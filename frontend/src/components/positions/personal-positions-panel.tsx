@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useState } from "react"
 import { AddPositionDialog } from "@/components/positions/add-position-dialog"
 import { ClosePositionDialog } from "@/components/positions/close-position-dialog"
 import { EditPositionDialog } from "@/components/positions/edit-position-dialog"
@@ -8,9 +8,8 @@ import type { PositionGridRow } from "@/components/positions/position-grid-row"
 import { useLivePositions } from "@/components/positions/use-live-positions"
 import { Button } from "@/components/ui/button"
 import { Positions } from "@/components/ui/positions"
-import { useAuth } from "@/hooks/use-auth"
 import type { InstrumentRecord, StructureRecord } from "@/lib/api"
-import { getJournal, getPositions, type BookMode, type JournalEntry, type Position } from "@/lib/positions-api"
+import type { BookMode, JournalEntry, Position } from "@/lib/positions-api"
 import { createRowStore } from "@/lib/row-store"
 import type { RowStore } from "@/lib/row-store"
 import type { Tick } from "@/lib/ticks"
@@ -20,31 +19,19 @@ export interface PersonalPositionsPanelProps {
   instruments: InstrumentRecord[]
   customStructures: StructureRecord[]
   mode?: BookMode
+  /** Open personal positions and the journal, fetched once by `PositionsTab` and shared with the grid. */
+  positions: Position[]
+  journal: JournalEntry[]
+  error: string | null
+  /** Re-fetch after any trade, edit or close. */
+  refresh: () => void
 }
 
-export function PersonalPositionsPanel({ tickStore, instruments, customStructures, mode = "live" }: PersonalPositionsPanelProps) {
-  const { token } = useAuth()
-  const [positions, setPositions] = useState<Position[]>([])
-  const [journal, setJournal] = useState<JournalEntry[]>([])
+export function PersonalPositionsPanel({ tickStore, instruments, customStructures, mode = "live", positions, journal, error, refresh }: PersonalPositionsPanelProps) {
   const [addOpen, setAddOpen] = useState(false)
   const [closing, setClosing] = useState<Position | null>(null)
   const [editing, setEditing] = useState<Position | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [gridStore] = useState(() => createRowStore<PositionGridRow>({ getRowId: (r) => r.id }))
-
-  const refresh = useCallback(() => {
-    if (!token) return
-    getPositions(token, "personal", "open", mode)
-      .then(setPositions)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load positions."))
-    getJournal(token, "personal", mode)
-      .then(setJournal)
-      .catch(() => {
-        // Insights are a nice-to-have; a journal-load failure shouldn't block the positions grid.
-      })
-  }, [token, mode])
-
-  useEffect(() => refresh(), [refresh])
 
   useLivePositions(positions, tickStore, gridStore)
 

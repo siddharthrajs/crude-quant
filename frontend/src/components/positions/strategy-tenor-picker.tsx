@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select"
 import type { Leg } from "@/lib/strategy-resolver"
+import { STRATEGY_GROUPS } from "@/lib/positions-grid"
 import { MONTH_CODES } from "@/lib/tenor"
 
 export interface StrategyOption {
@@ -19,16 +20,6 @@ export interface StrategyOption {
 
 /** Select values for custom structures carry this prefix so they can't collide with a standard code. */
 export const CUSTOM_STRATEGY_PREFIX = "custom:"
-
-const STRATEGY_GROUPS: { heading: string; codes: { code: string; label: string }[] }[] = [
-  { heading: "Outright", codes: [{ code: "OUT", label: "Outright" }] },
-  { heading: "Spreads", codes: [1, 2, 3, 6, 12].map((n) => ({ code: `${n}MS`, label: `${n}MS` })) },
-  { heading: "Flies", codes: [1, 2, 3, 6, 12].map((n) => ({ code: `${n}MF`, label: `${n}MF` })) },
-  {
-    heading: "Double flies",
-    codes: [...[1, 2, 3, 6, 12].map((n) => ({ code: `${n}MDF`, label: `${n}MDF` })), { code: "1MDF12", label: "1MDF12 (1:2)" }],
-  },
-]
 
 const STANDARD_LABELS = new Map(STRATEGY_GROUPS.flatMap((g) => g.codes.map((c) => [c.code, c.label] as const)))
 

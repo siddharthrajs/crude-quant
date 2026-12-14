@@ -51,7 +51,7 @@ function nudgePrice(current: string, direction: 1 | -1): string {
 }
 
 /** A price input that steps by one tick on the arrow keys and on the mouse wheel while it has focus. */
-function EntryPriceInput({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
+export function EntryPriceInput({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
   const ref = useRef<HTMLInputElement>(null)
   const latest = useRef({ value, onChange })
   useEffect(() => {
