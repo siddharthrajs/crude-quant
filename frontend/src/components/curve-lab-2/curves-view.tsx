@@ -193,7 +193,8 @@ const legsText = (refs: string[], weights: number[]) =>
     .join("")
 
 /** The loaded range as a wide CSV: one row per day, one column per point as the chart labels it. GD: generic slots
- * (c1, c2, … or J1, J2, …); RD: each strategy by its legs ("Z26-F27"), in delivery order, blank on days it is off the curve. */
+ * (c1, c2, … or J1, J2, …), each followed by a "<slot> contract" column with that day's contract months ("Z26-F27");
+ * RD: each strategy by its contract months, in delivery order, blank on days it is off the curve. */
 function curvesCsv(data: CurveLab2Curves, mode: CurveLab2Mode, jumbos: boolean): string {
   const legName = (d: CurveLab2Day, k: number) =>
     d.refs
@@ -202,17 +203,24 @@ function curvesCsv(data: CurveLab2Curves, mode: CurveLab2Mode, jumbos: boolean):
       .join("-")
   const columns: string[] = []
   const rows = data.days.map((d) => {
-    const row = new Map<string, number | null>()
+    const row = new Map<string, { value: number | null; contract: string }>()
     shownIndices(d, jumbos).forEach((k, n) => {
-      const col = mode === "GD" ? slotName(n, jumbos) : legName(d, k)
+      const contract = legName(d, k)
+      const col = mode === "GD" ? slotName(n, jumbos) : contract
       if (!columns.includes(col)) columns.push(col)
-      row.set(col, d.settle[k])
+      row.set(col, { value: d.settle[k], contract })
     })
     return { date: d.date, row }
   })
   if (mode === "GD") columns.sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
-  const cell = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v))
-  return [["date", ...columns].join(","), ...rows.map(({ date, row }) => [date, ...columns.map((c) => cell(row.get(c)))].join(","))].join("\n") + "\n"
+  const value = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v))
+  const header = mode === "GD" ? columns.flatMap((c) => [c, `${c} contract`]) : columns
+  const line = (row: Map<string, { value: number | null; contract: string }>) =>
+    columns.flatMap((c) => {
+      const p = row.get(c)
+      return mode === "GD" ? [value(p?.value), p?.contract ?? ""] : [value(p?.value)]
+    })
+  return [["date", ...header].join(","), ...rows.map(({ date, row }) => [date, ...line(row)].join(","))].join("\n") + "\n"
 }
 
 function downloadCsv(filename: string, csv: string) {
