@@ -217,7 +217,7 @@ def build_dfly12_structures(records: list[dict]) -> list[Structure]:
     return structures
 
 
-SPACINGS = (3, 6)
+SPACINGS = (2, 3, 6)
 _MONTHS = "FGHJKMNQUVXZ"
 
 
@@ -239,13 +239,15 @@ def _combine(*parts: tuple[float, dict[str, float]]) -> dict[str, float]:
 
 
 def build_spaced_structures(records: list[dict]) -> list[Structure]:
-    """3- and 6-month spreads, flies and double-flies for every live product.
+    """2-, 3- and 6-month spreads, flies and double-flies for every live product.
 
     N-month spread at T = OUT(T) - OUT(T+N), front minus back like the quoted 1MS; the quoted `{N}MS`
     instrument stands in for it wherever the feed has one (Brent's quarterly 3MS and half-yearly 6MS),
-    so the curve runs past the last listed outright. Fly(T) = Spread(T) - Spread(T+N) and
+    so the curve runs past the last listed outright. The feed quotes no 2MS, so 2-month structures are
+    built from outrights only: 2MS = OUT(T) - OUT(T+2), 2MF = OUT(T) - 2*OUT(T+2) + OUT(T+4),
+    2MDF = OUT(T) - 3*OUT(T+2) + 3*OUT(T+4) - OUT(T+6). Fly(T) = Spread(T) - Spread(T+N) and
     DFly(T) = Fly(T) - Fly(T+N), each built straight off feed items and labelled by its front month T.
-    Kinds are "3ms"/"3mf"/"3mdf" and "6ms"/"6mf"/"6mdf"; a quoted spread is a one-leg structure.
+    Kinds are "2ms"/"2mf"/"2mdf", "3ms"/"3mf"/"3mdf" and "6ms"/"6mf"/"6mdf"; a quoted spread is a one-leg structure.
     """
     by_product: dict[str, list[dict]] = {}
     for record in records:

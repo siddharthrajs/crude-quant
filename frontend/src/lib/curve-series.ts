@@ -9,9 +9,9 @@ export const CURVE_CONVENTION: InstrumentConvention = { price: { kind: "decimal"
 
 /** The three live instrument types worth their own curve, in the order a curve grid reads left to right. */
 export const CURVE_TYPES = ["OUTRIGHT", "1MS", "FLY"] as const
-/** 3- and 6-month spreads, flies and double-flies: the backend's spaced structures (`build_spaced_structures`),
+/** 2-, 3- and 6-month spreads, flies and double-flies: the backend's spaced structures (`build_spaced_structures`),
  * keyed by structure kind, in the order they're listed after the 1-month curves. */
-export const SPACED_CURVE_TYPES = ["3MS", "3MF", "3MDF", "6MS", "6MF", "6MDF"] as const
+export const SPACED_CURVE_TYPES = ["2MS", "2MF", "2MDF", "3MS", "3MF", "3MDF", "6MS", "6MF", "6MDF"] as const
 export type CurveType = (typeof CURVE_TYPES)[number] | "DFLY" | "DFLY12" | (typeof SPACED_CURVE_TYPES)[number]
 
 export const CURVE_TYPE_LABELS: Record<CurveType, string> = {
@@ -20,6 +20,9 @@ export const CURVE_TYPE_LABELS: Record<CurveType, string> = {
   FLY: "1-Month Flies",
   DFLY: "1-Month Double Flies",
   DFLY12: "1-Month Double Flies (1:2)",
+  "2MS": "2-Month Spreads",
+  "2MF": "2-Month Flies",
+  "2MDF": "2-Month Double Flies",
   "3MS": "3-Month Spreads",
   "3MF": "3-Month Flies",
   "3MDF": "3-Month Double Flies",
@@ -43,7 +46,7 @@ export interface CurveSeriesDef {
  * a double-fly where it can). A product the feed quotes no flies for (CLBZZ) gets its FLY curve from the
  * backend's synthetic `fly` structures, each priced off two adjacent 1-month spreads. Brent, WTI and CLBZZ
  * also get a DFLY12 curve: the backend's 1:2 double-flies, Fly(T) − 2×Fly(T+1), for Z26 through J27. Every
- * product then gets 3- and 6-month spread, fly and double-fly curves from the backend's spaced structures. */
+ * product then gets 2-, 3- and 6-month spread, fly and double-fly curves from the backend's spaced structures. */
 export function buildCurveSeries(instruments: InstrumentRecord[], structures: StructureRecord[]): CurveSeriesDef[] {
   const byProductType = new Map<string, InstrumentRecord[]>()
   const productLabels = new Map<string, string>()

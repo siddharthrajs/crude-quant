@@ -31,6 +31,7 @@ const STRUCTURES = [
  * outright has no spacing, so it is only listed once. */
 const SPACINGS = [
   { n: 1, tag: "", aliases: [] as string[] },
+  { n: 2, tag: "2M ", aliases: ["2m", "2ms", "2mf", "2mdf", "bimonthly"] },
   { n: 3, tag: "3M ", aliases: ["3m", "3ms", "3mf", "3mdf", "quarterly", "quarter"] },
   { n: 6, tag: "6M ", aliases: ["6m", "6ms", "6mf", "6mdf", "semiannual", "half"] },
 ]

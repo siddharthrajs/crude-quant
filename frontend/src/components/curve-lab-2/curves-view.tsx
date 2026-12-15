@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
+import { Download } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CurveChart, type CurvePoint } from "@/components/ui/curve-chart"
 import { useAuth } from "@/hooks/use-auth"
@@ -190,6 +191,38 @@ const legsText = (refs: string[], weights: number[]) =>
     .filter((l) => l.w !== 0)
     .map(({ c, w }, i) => `${i === 0 ? (w < 0 ? "−" : "") : w < 0 ? " − " : " + "}${Math.abs(w) === 1 ? "" : Math.abs(w)}${c}`)
     .join("")
+
+/** The loaded range as a wide CSV: one row per day, one column per point as the chart labels it. GD: generic slots
+ * (c1, c2, … or J1, J2, …); RD: each strategy by its legs ("Z26-F27"), in delivery order, blank on days it is off the curve. */
+function curvesCsv(data: CurveLab2Curves, mode: CurveLab2Mode, jumbos: boolean): string {
+  const legName = (d: CurveLab2Day, k: number) =>
+    d.refs
+      .slice(k, k + data.weights.length)
+      .filter((_, i) => (data.weights[i] ?? 0) !== 0)
+      .join("-")
+  const columns: string[] = []
+  const rows = data.days.map((d) => {
+    const row = new Map<string, number | null>()
+    shownIndices(d, jumbos).forEach((k, n) => {
+      const col = mode === "GD" ? slotName(n, jumbos) : legName(d, k)
+      if (!columns.includes(col)) columns.push(col)
+      row.set(col, d.settle[k])
+    })
+    return { date: d.date, row }
+  })
+  if (mode === "GD") columns.sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
+  const cell = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v))
+  return [["date", ...columns].join(","), ...rows.map(({ date, row }) => [date, ...columns.map((c) => cell(row.get(c)))].join(","))].join("\n") + "\n"
+}
+
+function downloadCsv(filename: string, csv: string) {
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }))
+  const a = document.createElement("a")
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
 
 export function CurvesView() {
   const { token } = useAuth()
@@ -475,6 +508,20 @@ export function CurvesView() {
             reset
           </button>
         </label>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!data || main.loading}
+          onClick={() => {
+            if (!data || data.days.length === 0) return
+            const file = `curve-lab-2_${data.product}_${data.strategy}_${state.price}${state.legs ? `-${data.legs}` : ""}_${state.mode}${jumbos ? "-jumbos" : ""}_${data.days[0].date}_${data.days[data.days.length - 1].date}.csv`
+            downloadCsv(file, curvesCsv(data, state.mode, jumbos))
+          }}
+          title={`Download the strategy's ${PRICE_LABEL[state.price]}s for every day of the range as CSV (columns follow the GD / RD labels and Only Jumbos)`}
+        >
+          <Download className="size-3" />
+          CSV
+        </Button>
         <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Labels">
           <span className="font-semibold">Labels</span>
           {(["GD", "RD"] as const).map((m) => (
