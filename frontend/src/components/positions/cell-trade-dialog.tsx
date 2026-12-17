@@ -177,9 +177,6 @@ function CellTradeForm({ cell, tickStore, mode, onOpenChange, onTraded, onEdit, 
           <Button type="button" size="sm" variant="outline" onClick={() => onEdit(position)}>
             Edit
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => onClose(position)}>
-            Close
-          </Button>
           <Button
             type="button"
             size="sm"
@@ -235,6 +232,12 @@ function CellTradeForm({ cell, tickStore, mode, onOpenChange, onTraded, onEdit, 
           {submitting === "long" ? "Buying…" : `Buy ${valid ? lotsValue : ""}`}
         </Button>
       </div>
+
+      {position && (
+        <Button type="button" variant="outline" onClick={() => onClose(position)} className="h-10 w-full">
+          Close position
+        </Button>
+      )}
     </>
   )
 }

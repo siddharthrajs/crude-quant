@@ -72,6 +72,11 @@ class StructureEngine:
                     watchers.discard(structure_id)
             return True
 
+    def last_ticks(self, items) -> dict[str, dict]:
+        """The last raw tick seen for each of `items` that has ticked (a copy, safe to read off-thread)."""
+        with self._lock:
+            return {item: dict(t) for item in items if (t := self._last.get(item)) is not None}
+
     def ingest(self, tick: dict) -> list[dict]:
         """Record a raw tick and recompute every structure that has it as a leg."""
         item = tick.get("key")

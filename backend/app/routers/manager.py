@@ -81,6 +81,7 @@ async def member_journal(
             closed_at=e.closed_at,
             entry_note=e.entry_note,
             exit_note=e.exit_note,
+            entries=e.entries,
         )
         for e in entries
     ]

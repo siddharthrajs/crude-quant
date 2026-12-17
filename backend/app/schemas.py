@@ -193,6 +193,9 @@ class JournalEntryOut(BaseModel):
     closed_at: datetime
     entry_note: str | None = None
     exit_note: str | None = None
+    # The entries of the position's lifecycle as of this exit: [{fill_id, size, price, at}]; null on
+    # rows journaled before entries were logged.
+    entries: list[dict] | None = None
 
     class Config:
         from_attributes = True

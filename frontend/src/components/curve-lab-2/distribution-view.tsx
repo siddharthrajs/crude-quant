@@ -11,13 +11,13 @@ import {
   type CurveLab2Price,
   type Distribution,
   type DistributionCurve,
-  type DistributionLeg,
   type DistributionQuery,
 } from "@/lib/curve-lab-2-api"
-import { strategySuggestions, type StrategySuggestion } from "@/lib/strategy-codes"
+import { strategySuggestions } from "@/lib/strategy-codes"
 import { FullscreenPanel } from "./fullscreen-panel"
-import { StrategyInput } from "./strategy-input"
+import { PartsEditor } from "./parts-editor"
 import { fieldClass, shiftDays, useMeta } from "./shared"
+import { part, toLegs, type Part } from "./strategy-parts"
 
 // The Distribution view: the target strategy's values on the days every base condition holds (each base strategy
 // inside its min–max range), as a histogram. Clicking a bar picks the days in that bin and draws one strategy's
@@ -28,14 +28,7 @@ import { fieldClass, shiftDays, useMeta } from "./shared"
 
 const STORAGE_KEY = "crude-quant-curve-lab-2-distribution"
 const MAX_CONDITIONS = 5
-const MAX_PARTS = 6
 const DEFAULT_SPAN_DAYS = 3 * 365
-
-/** One quoted strategy in a composite, as typed. */
-interface Part {
-  coef: string
-  code: string
-}
 
 interface Row {
   parts: Part[]
@@ -53,8 +46,6 @@ interface Persisted {
   bins: number
   depth: number
 }
-
-const part = (code = ""): Part => ({ coef: "", code })
 
 const DEFAULTS: Persisted = {
   mode: "GD",
@@ -85,26 +76,6 @@ function loadPersisted(): Persisted {
   } catch {
     return DEFAULTS
   }
-}
-
-/** A coefficient as typed: blank is 1; otherwise a non-zero number. */
-function parseCoef(s: string): number | undefined {
-  const t = s.trim().replace("−", "-")
-  if (!t) return 1
-  const v = Number(t)
-  return Number.isFinite(v) && v !== 0 ? v : undefined
-}
-
-/** The typed parts with a code, as legs; a string is the error. */
-function toLegs(parts: Part[], what: string): DistributionLeg[] | string {
-  const legs: DistributionLeg[] = []
-  for (const p of parts) {
-    if (!p.code.trim()) continue
-    const coef = parseCoef(p.coef)
-    if (coef === undefined) return `${what}: the coefficient on ${p.code.trim()} must be a non-zero number (blank is 1)`
-    legs.push({ code: p.code.trim(), coef })
-  }
-  return legs
 }
 
 const PLACEHOLDER: Record<CurveLab2Mode, { base: string; target: string }> = {
@@ -502,55 +473,6 @@ export function DistributionView() {
           </FullscreenPanel>
         </div>
       )}
-    </div>
-  )
-}
-
-/** A composite strategy's parts: [coef] × [QH code], summed; "+ strategy" adds a part, × removes one. */
-function PartsEditor({
-  parts,
-  onChange,
-  onSubmit,
-  suggestions,
-  placeholder,
-  what,
-}: {
-  parts: Part[]
-  onChange: (parts: Part[]) => void
-  onSubmit: () => void
-  suggestions: StrategySuggestion[]
-  placeholder: string
-  what: string
-}) {
-  const set = (i: number, p: Partial<Part>) => onChange(parts.map((x, j) => (j === i ? { ...x, ...p } : x)))
-  const many = parts.length > 1
-  return (
-    <div className={`flex flex-wrap items-center gap-1 ${many ? "rounded-md border border-dashed border-border px-1 py-0.5" : ""}`}>
-      {parts.map((p, i) => (
-        <div key={i} className="flex items-center gap-0.5">
-          {i > 0 && <span className="px-0.5 text-muted-foreground">+</span>}
-          <input
-            className={`${fieldClass} w-12 tabular-nums`}
-            placeholder="1"
-            inputMode="decimal"
-            value={p.coef}
-            onChange={(e) => set(i, { coef: e.target.value })}
-            onKeyDown={(e) => e.key === "Enter" && onSubmit()}
-            aria-label={`${what} strategy ${i + 1} coefficient`}
-            title="Coefficient (blank = 1, negative to subtract)"
-          />
-          <span className="text-muted-foreground">×</span>
-          <StrategyInput className="w-36" placeholder={placeholder} value={p.code} onChange={(code) => set(i, { code })} onSubmit={onSubmit} suggestions={suggestions} aria-label={`${what} strategy ${i + 1} QH code`} />
-          {many && (
-            <Button size="icon-xs" variant="ghost" onClick={() => onChange(parts.filter((_, j) => j !== i))} aria-label={`Remove ${what} strategy ${i + 1}`} title="Remove this strategy">
-              <X />
-            </Button>
-          )}
-        </div>
-      ))}
-      <Button size="xs" variant="ghost" disabled={parts.length >= MAX_PARTS} onClick={() => onChange([...parts, part()])} title={`Add a strategy to ${what} (up to ${MAX_PARTS})`}>
-        <Plus /> strategy
-      </Button>
     </div>
   )
 }

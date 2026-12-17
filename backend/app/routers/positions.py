@@ -76,6 +76,12 @@ def _position_edit_guard(position: Position | None, book: Book | None, user: Use
     return position
 
 
+def _log_entry(position, fill_id: int, size: int, price: Decimal, at: datetime) -> None:
+    """Appends one entry to the position's lifecycle log (reassigned, not mutated: plain JSONB)."""
+    item = {"fill_id": fill_id, "size": size, "price": float(price), "at": at.isoformat()}
+    position.entry_log = [*(position.entry_log or []), item]
+
+
 def _note(text: str | None) -> str | None:
     text = (text or "").strip()
     return text or None
@@ -142,6 +148,7 @@ def _journal_entry_for(
         closed_at=closed_at,
         entry_note=position.entry_note,
         exit_note=exit_note,
+        entries=list(position.entry_log or []),
     )
 
 
@@ -240,7 +247,10 @@ async def _net_trade(
         )
         db.add(position)
         await db.flush()
-        db.add(PositionFill(position_id=position.id, size=size, price=average_price))
+        fill = PositionFill(position_id=position.id, size=size, price=average_price)
+        db.add(fill)
+        await db.flush()
+        _log_entry(position, fill.id, size, average_price, datetime.now(timezone.utc))
         await db.flush()
         return position
 
@@ -248,7 +258,10 @@ async def _net_trade(
         total = existing.size + size
         existing.average_price = (existing.average_price * existing.size + average_price * size) / total
         existing.size = total
-        db.add(PositionFill(position_id=existing.id, size=size, price=average_price))
+        fill = PositionFill(position_id=existing.id, size=size, price=average_price)
+        db.add(fill)
+        await db.flush()
+        _log_entry(existing, fill.id, size, average_price, datetime.now(timezone.utc))
         if stop_loss is not None:
             existing.stop_loss = stop_loss
         if take_profit is not None:
@@ -292,7 +305,11 @@ async def _net_trade(
     existing.side = side
     existing.size = size - squared
     existing.average_price = average_price
-    db.add(PositionFill(position_id=existing.id, size=existing.size, price=average_price))
+    fill = PositionFill(position_id=existing.id, size=existing.size, price=average_price)
+    db.add(fill)
+    await db.flush()
+    existing.entry_log = []
+    _log_entry(existing, fill.id, existing.size, average_price, now)
     existing.opened_at = now
     existing.stop_loss = stop_loss
     existing.take_profit = take_profit
@@ -471,20 +488,37 @@ async def edit_position(
         fill.id: fill
         for fill in (await db.execute(select(PositionFill).where(PositionFill.position_id == position_id))).scalars().all()
     }
+    # The entry log keeps each entry's original size even after partial exits trimmed its fill, so an
+    # edit moves a logged entry by the same amount its remaining fill moved; a dropped fill takes its
+    # remaining lots out of the log, and the entry goes once nothing of it is left.
+    log = {item.get("fill_id"): dict(item) for item in (position.entry_log or [])}
     kept: set[int] = set()
+    added: list[PositionFill] = []
     for edit in body.fills:
         price = Decimal(str(edit.price))
         if edit.id is None:
-            db.add(PositionFill(position_id=position_id, size=edit.size, price=price))
+            fill = PositionFill(position_id=position_id, size=edit.size, price=price)
+            db.add(fill)
+            added.append(fill)
             continue
         fill = existing.get(edit.id)
         if fill is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown fill id: {edit.id}")
+        if edit.id in log:
+            log[edit.id]["size"] += edit.size - fill.size
+            log[edit.id]["price"] = float(price)
         fill.size, fill.price = edit.size, price
         kept.add(edit.id)
     for fill_id, fill in existing.items():
         if fill_id not in kept:
+            if fill_id in log:
+                log[fill_id]["size"] -= fill.size
             await db.delete(fill)
+    await db.flush()
+    position.entry_log = [item for item in log.values() if item["size"] > 0]
+    now = datetime.now(timezone.utc)
+    for fill in added:
+        _log_entry(position, fill.id, fill.size, fill.price, now)
 
     total = sum(edit.size for edit in body.fills)
     position.size = total
@@ -532,6 +566,7 @@ async def list_journal(
             closed_at=entry.closed_at,
             entry_note=entry.entry_note,
             exit_note=entry.exit_note,
+            entries=entry.entries,
         )
         for entry, username in rows
     ]

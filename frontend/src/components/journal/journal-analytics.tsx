@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { Line, LineChart, XAxis } from "recharts"
 import { PencilIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -7,8 +7,9 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } f
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { directionClass, directionOf } from "@/hooks/use-flash"
-import { formatSignedUsd } from "@/lib/format"
+import { NULL_TOKEN, formatPrice, formatSignedUsd } from "@/lib/format"
 import type { JournalEntry } from "@/lib/positions-api"
+import { tradeLegs, type JournalTrade } from "@/components/journal/journal-trades"
 
 const usd = (v: number) => formatSignedUsd(v, { decimals: 2 })
 
@@ -47,8 +48,10 @@ interface JournalStats {
   maxLoss: number | null
 }
 
-function computeStats(journal: readonly JournalEntry[]): JournalStats | null {
-  if (journal.length === 0) return null
+/** Day/week P&L from the exit rows themselves (a partial exit counts on the day it happened);
+ * per-trade figures (average, win rate, best/worst) from `trades`, one per position lifecycle. */
+function computeStats(journal: readonly JournalEntry[], trades: readonly JournalEntry[]): JournalStats | null {
+  if (journal.length === 0 || trades.length === 0) return null
   const now = new Date()
   const today = startOfDay(now).getTime()
   const weekStart = startOfWeek(now).getTime()
@@ -67,8 +70,10 @@ function computeStats(journal: readonly JournalEntry[]): JournalStats | null {
     if (dayStart === today) todayPnl += j.realized_pnl
     if (dayStart >= weekStart) weekPnl += j.realized_pnl
     totalPnl += j.realized_pnl
-    if (j.realized_pnl > 0) wins.push(j.realized_pnl)
-    else if (j.realized_pnl < 0) losses.push(j.realized_pnl)
+  }
+  for (const t of trades) {
+    if (t.realized_pnl > 0) wins.push(t.realized_pnl)
+    else if (t.realized_pnl < 0) losses.push(t.realized_pnl)
   }
 
   const dayTotals = [...byDay.values()]
@@ -77,8 +82,8 @@ function computeStats(journal: readonly JournalEntry[]): JournalStats | null {
     todayPnl,
     weekPnl,
     avgDayPnl: dayTotals.reduce((s, v) => s + v, 0) / dayTotals.length,
-    avgPerTrade: totalPnl / journal.length,
-    winRate: (wins.length / journal.length) * 100,
+    avgPerTrade: totalPnl / trades.length,
+    winRate: (wins.length / trades.length) * 100,
     maxProfit: wins.length ? Math.max(...wins) : null,
     maxLoss: losses.length ? Math.min(...losses) : null,
   }
@@ -166,6 +171,80 @@ function NoteBlock({ label, text }: { label: string; text: string | null }) {
       <span className="text-[10px] tracking-wide text-muted-foreground uppercase">{label}</span>
       {text ? <p className="whitespace-pre-wrap break-words">{text}</p> : <p className="text-muted-foreground italic">No note</p>}
     </div>
+  )
+}
+
+let legTimeFormat: Intl.DateTimeFormat | null = null
+function legTime(ms: number): string {
+  legTimeFormat ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+  return legTimeFormat.format(ms)
+}
+
+const px = (v: number) => formatPrice(v, { kind: "decimal", decimals: 2 })
+
+function Figure({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col">
+      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">{label}</span>
+      <span className="tabular-nums">{children}</span>
+    </div>
+  )
+}
+
+/** The clicked trade's entries (scale-ins) and partial exits, in time order, with the averages
+ * the grid row rolls them up into. */
+function TradeLegsCard({ trade }: { trade: JournalTrade }) {
+  const legs = tradeLegs(trade)
+  const long = trade.side === "long"
+  return (
+    <Card size="sm" className="shrink-0">
+      <CardHeader>
+        <CardTitle className="text-xs tracking-wide text-muted-foreground uppercase">Entries &amp; exits</CardTitle>
+        <CardDescription className="text-xs">
+          {trade.strategy_label} — {long ? "Long" : "Short"} · {trade.fills.length || NULL_TOKEN} {trade.fills.length === 1 ? "entry" : "entries"}, {trade.exits.length} {trade.exits.length === 1 ? "exit" : "exits"}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="grid grid-cols-4 gap-2">
+          <Figure label="Avg entry">{px(trade.average_price)}</Figure>
+          <Figure label="Avg exit">{px(trade.exit_price)}</Figure>
+          <Figure label="Exited">{trade.size}{trade.open_size > 0 && <span className="text-muted-foreground"> (+{trade.open_size} open)</span>}</Figure>
+          <Figure label="Realized">
+            <span className={directionClass(directionOf(0, trade.realized_pnl))}>{usd(trade.realized_pnl)}</span>
+          </Figure>
+        </div>
+        <table className="w-full text-xs tabular-nums">
+          <thead className="text-[10px] tracking-wide text-muted-foreground uppercase">
+            <tr className="border-b border-border">
+              <th className="py-1 text-left font-normal">Time</th>
+              <th className="py-1 text-left font-normal">Leg</th>
+              <th className="py-1 text-right font-normal">Size</th>
+              <th className="py-1 text-right font-normal">Price</th>
+              <th className="py-1 text-right font-normal">P&amp;L</th>
+            </tr>
+          </thead>
+          <tbody>
+            {legs.map((leg, i) => {
+              const buy = leg.kind === "entry" ? long : !long
+              return (
+                <tr key={i} className="border-b border-border/50 align-top last:border-0">
+                  <td className="py-1 text-muted-foreground">{legTime(leg.at)}</td>
+                  <td className="py-1">
+                    <span className={directionClass(directionOf(0, buy ? 1 : -1))}>{buy ? "Buy" : "Sell"}</span>
+                    <span className="text-muted-foreground"> · {leg.kind === "entry" ? "entry" : "exit"}</span>
+                    {leg.kind === "exit" && leg.note && <p className="whitespace-pre-wrap break-words text-muted-foreground italic">{leg.note}</p>}
+                  </td>
+                  <td className="py-1 text-right">{leg.size}</td>
+                  <td className="py-1 text-right">{px(leg.price)}</td>
+                  <td className="py-1 text-right">{leg.kind === "exit" ? <span className={directionClass(directionOf(0, leg.pnl))}>{usd(leg.pnl)}</span> : ""}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+        {trade.fills.length === 0 && <p className="text-muted-foreground">Entries weren't recorded for trades journaled before entry logging; the average entry is taken from the exits.</p>}
+      </CardContent>
+    </Card>
   )
 }
 
@@ -259,15 +338,19 @@ function TradeNotesCard({ entry, onSave }: { entry: JournalEntry | null; onSave?
  * of them than a diff of one or two. Under the curve, the clicked trade's (`selected`) notes. */
 export function JournalAnalyticsPanel({
   journal,
+  trades,
   selected = null,
   onSaveNotes,
 }: {
+  /** The raw exit rows: the P&L curve and the day/week figures read these. */
   journal: readonly JournalEntry[]
-  selected?: JournalEntry | null
+  /** The same rows rolled up one per trade: per-trade figures read these. Defaults to `journal`. */
+  trades?: readonly JournalEntry[]
+  selected?: JournalTrade | null
   /** Set when the viewer may edit `selected`'s notes (their own trade, not a manager's read-only view). */
   onSaveNotes?: (entry: JournalEntry, notes: JournalNotes) => Promise<void>
 }) {
-  const stats = useMemo(() => computeStats(journal), [journal])
+  const stats = useMemo(() => computeStats(journal, trades ?? journal), [journal, trades])
 
   return (
     <section aria-label="Trade journal analytics" className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto pr-1 text-xs">
@@ -281,6 +364,8 @@ export function JournalAnalyticsPanel({
         <StatCard label="Max profit" value={stats?.maxProfit ?? null} format={usd} />
         <StatCard label="Max loss" value={stats?.maxLoss ?? null} format={usd} />
       </div>
+
+      {selected && <TradeLegsCard trade={selected} />}
 
       <JournalPnlCurveChart journal={journal} />
 

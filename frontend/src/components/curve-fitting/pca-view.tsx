@@ -49,7 +49,7 @@ interface Row extends PcaStructure {
   absz: number | null
 }
 
-function Segmented<T extends string | number>({ value, options, onChange, label }: { value: T; options: { id: T; label: string; hint?: string }[]; onChange: (v: T) => void; label: string }) {
+export function Segmented<T extends string | number>({ value, options, onChange, label }: { value: T; options: { id: T; label: string; hint?: string }[]; onChange: (v: T) => void; label: string }) {
   return (
     <div className="flex overflow-hidden rounded-md border border-input" role="radiogroup" aria-label={label}>
       {options.map((o) => (
@@ -69,7 +69,7 @@ function Segmented<T extends string | number>({ value, options, onChange, label 
   )
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
       {label}
@@ -78,7 +78,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-function ChartPanel({ title, height, build, revision }: { title: ReactNode; height: number; build: (t: Theme) => { data: Data[]; layout?: Partial<Layout> }; revision: string }) {
+export function ChartPanel({ title, height, build, revision }: { title: ReactNode; height: number; build: (t: Theme) => { data: Data[]; layout?: Partial<Layout> }; revision: string }) {
   return (
     <FullscreenPanel className="flex min-w-0 flex-col">
       {(full) => (

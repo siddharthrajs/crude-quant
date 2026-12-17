@@ -3,11 +3,12 @@ import type { AuditEvent } from "@/components/ui/audit-trail"
 import { directionClass, directionOf } from "@/hooks/use-flash"
 import { NULL_TOKEN, formatPrice, formatSignedUsd } from "@/lib/format"
 import type { JournalEntry } from "@/lib/positions-api"
+import type { JournalTrade } from "@/components/journal/journal-trades"
 
-/** One closed trade, shaped for `AuditTrail`: the DB row (`raw`) plus what `AuditEvent` needs for the
- * grid to render at all and for the side pane to have something to show. */
+/** One trade (a position's entries and partial exits rolled up), shaped for `AuditTrail`: the trade
+ * (`raw`) plus what `AuditEvent` needs for the grid to render at all. */
 export interface JournalGridRow extends AuditEvent {
-  raw: JournalEntry
+  raw: JournalTrade
 }
 
 let dateTimeFormat: Intl.DateTimeFormat | null = null
@@ -41,7 +42,7 @@ export function toJournalChanges(entry: JournalEntry): AuditEvent["changes"] {
   ]
 }
 
-export function toJournalRow(entry: JournalEntry): JournalGridRow {
+export function toJournalRow(entry: JournalTrade): JournalGridRow {
   return {
     id: String(entry.id),
     at: new Date(entry.closed_at).getTime(),
@@ -64,8 +65,25 @@ export function journalGridColumns(): ColumnDef<JournalGridRow>[] {
     { key: "strategy_label", header: "Strategy", width: 116, frozen: "left", sortable: true, flash: false, accessor: (r) => r.raw.strategy_label, cell: ({ row }) => <span className="font-semibold">{row.raw.strategy_label}</span> },
     { key: "side", header: "Side", width: 72, sortable: true, flash: false, accessor: (r) => r.raw.side, format: (v) => (v === "long" ? "Long" : "Short") },
     { key: "size", header: "Size", width: 72, numeric: true, sortable: true, flash: false, accessor: (r) => r.raw.size },
-    { key: "average_price", header: "Entry Price", width: 96, numeric: true, sortable: true, flash: false, accessor: (r) => r.raw.average_price, format: price, csv: csvNumber },
-    { key: "exit_price", header: "Exit Price", width: 96, numeric: true, sortable: true, flash: false, accessor: (r) => r.raw.exit_price, format: price, csv: csvNumber },
+    {
+      key: "legs",
+      header: "In / Out",
+      width: 72,
+      numeric: true,
+      sortable: true,
+      flash: false,
+      accessor: (r) => r.raw.exits.length,
+      format: () => "",
+      csv: (_v, r) => `${r.raw.fills.length}/${r.raw.exits.length}`,
+      cell: ({ row }) => (
+        <span className="tabular-nums">
+          {row.raw.fills.length || NULL_TOKEN} / {row.raw.exits.length}
+          {row.raw.open_size > 0 && <span className="ml-1 text-muted-foreground" title={`${row.raw.open_size} lots still open`}>+{row.raw.open_size}</span>}
+        </span>
+      ),
+    },
+    { key: "average_price", header: "Avg Entry", width: 96, numeric: true, sortable: true, flash: false, accessor: (r) => r.raw.average_price, format: price, csv: csvNumber },
+    { key: "exit_price", header: "Avg Exit", width: 96, numeric: true, sortable: true, flash: false, accessor: (r) => r.raw.exit_price, format: price, csv: csvNumber },
     {
       key: "realized_pnl",
       header: "Realized P&L",

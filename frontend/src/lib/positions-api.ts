@@ -58,6 +58,16 @@ export interface JournalEntry {
   entry_note: string | null
   /** Why this slice was exited (Close position dialog, or the note on the trade that squared it off). */
   exit_note: string | null
+  /** Every entry of the position's lifecycle as of this exit; null on rows journaled before entries were logged. */
+  entries?: JournalFill[] | null
+}
+
+/** One entry (scale-in) of a journaled position, as logged when it was booked. */
+export interface JournalFill {
+  fill_id: number | null
+  size: number
+  price: number
+  at: string
 }
 
 /** One entry (partial fill) netted into an open position's size and average price. */

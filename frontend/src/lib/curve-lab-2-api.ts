@@ -261,3 +261,38 @@ export const getDistributionCurve = (
   q: { legs: DistributionLeg[]; dates: string[]; price: CurveLab2Price; depth: number },
   signal?: AbortSignal,
 ) => call<DistributionCurve>(token, "/api/curve-lab-2/distribution/curve", { method: "POST", body: JSON.stringify(q), signal })
+
+// Seasonality (backend/app/routers/curve_lab_2_seasonality.py): a running strategy, or a weighted sum of them,
+// replayed on the same contract months of every earlier year.
+
+/** One year's version of the strategy: every leg moved back `shift` years. */
+export interface SeasonalityVintage {
+  /** Delivery year of the first leg to expire. */
+  year: number
+  shift: number
+  code: string
+  /** The expiry of the first leg to expire. */
+  expiry: string
+  dates: string[]
+  values: number[]
+}
+
+export interface CurveSeasonality {
+  code: string
+  label: string
+  price: CurveLab2Price
+  expiry: string
+  /** What the strategies add up to, contract by contract, nearest first; contracts that cancel are left out. */
+  net: { contract: string; weight: number }[]
+  /** Each strategy as typed, with its legs' expiries. */
+  parts: { code: string; product: string; expiries: (string | null)[] }[]
+  /** Every contract's expiry per product, rising. */
+  product_expiries: Record<string, string[]>
+  /** The newest settlement day every product in it has. */
+  latest: string | null
+  /** Newest first; shift 0 is the strategy as typed (absent when it has no prices yet). */
+  series: SeasonalityVintage[]
+}
+
+export const getCurveSeasonality = (token: string, q: { legs: DistributionLeg[]; price: CurveLab2Price }, signal?: AbortSignal) =>
+  call<CurveSeasonality>(token, "/api/curve-lab-2/seasonality", { method: "POST", body: JSON.stringify(q), signal })

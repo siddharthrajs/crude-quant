@@ -79,6 +79,17 @@ def fit(X: np.ndarray, D: np.ndarray, k: int, basis: Basis = "changes") -> PcaFi
     return PcaFit(values=lam, loadings=E, cov=C, mu=mu, scores=F, fitted=fitted, resid=X - fitted)
 
 
+def project(x: np.ndarray, f: PcaFit) -> np.ndarray | None:
+    """Fitted curve for one curve `x` (NaN where a slot has no price) on a fit's factors: the scores are least squares
+    on the slots that are there, so a partial live curve still gets a full fitted curve. None with too few slots."""
+    ok = np.isfinite(x)
+    E = f.loadings
+    if ok.sum() < E.shape[1] + 1:
+        return None
+    s, *_ = np.linalg.lstsq(E[ok], x[ok] - f.mu[ok], rcond=None)
+    return f.mu + E @ s
+
+
 def half_life(r: np.ndarray) -> float | None:
     """Mean-reversion half-life in steps from an AR(1) fit; None when it does not mean-revert (b outside (0, 1))."""
     if len(r) < 10:

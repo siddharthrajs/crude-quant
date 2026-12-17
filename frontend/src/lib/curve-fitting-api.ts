@@ -89,3 +89,133 @@ export async function getPca(token: string, q: PcaQuery, signal?: AbortSignal): 
   }
   return res.json() as Promise<PcaFit>
 }
+
+// ---- Kinks: PCA residual and smooth-fit residual together (GET /api/curve-fitting/kinks) ----
+
+export type SmoothMethod = "whittaker" | "nelson-siegel"
+
+export interface KinkQuery extends PcaQuery {
+  method: SmoothMethod
+  /** Whittaker penalty: higher is smoother. Ignored by Nelson–Siegel. */
+  lam: number
+  /** |z| both models must reach, with the same sign, for a confirmed kink. */
+  threshold: number
+  /** Also score the live Lightstreamer curve (latest window only). */
+  live?: boolean
+}
+
+/** One structure scored on the live curve against the settlement-fitted models. */
+export interface LiveKink {
+  value: number
+  pca_fair: number
+  smooth_fair: number
+  pca_z: number | null
+  smooth_z: number | null
+  dist: number
+  score: number
+  confirmed: boolean
+  /** Move since the last settlement, in the structure's PCA residual sd; null after a roll. */
+  move_sd: number | null
+}
+
+export interface LiveCurve {
+  /** Contracts in the slots today. */
+  tenors: string[]
+  /** Why there is no live scoring (no ticks, too few prices); null when scored. */
+  error: string | null
+  /** How each slot's level was built ("spread mid", "outright last"); null when it has no price. */
+  source?: (string | null)[]
+  /** Whether the feed carries an outright for each slot. */
+  subscribed?: boolean[]
+  /** Newest exchange time among the quotes used (epoch s), and its age in seconds. */
+  quote_time?: number | null
+  quote_age?: number | null
+  /** Slots with a live price. */
+  coverage?: number
+  /** The slots hold different contracts from the last settlement (an expiry since). */
+  rolled?: boolean
+  levels?: (number | null)[]
+  spread_curve?: { actual: (number | null)[]; smooth: number[]; pca: number[] }
+  /** By structure id; only structures whose legs all have a live price. */
+  structures?: Record<string, LiveKink>
+}
+
+export interface KinkStructure {
+  id: string
+  strategy: string
+  strategy_label: string
+  legs: number[]
+  weights: number[]
+  gd: string
+  rd: string
+  value: number
+  pca_fair: number
+  pca_resid: number
+  pca_z: number | null
+  pca_half_life: number | null
+  factor_share: number | null
+  hedge: number[] | null
+  z_hedged: number | null
+  smooth_fair: number
+  /** value − smooth fair today. */
+  dist: number
+  /** Window mean and sd of the distance from the smooth curve. */
+  dist_mean: number
+  dist_sd: number
+  /** (dist − mean) / sd: today against the structure's usual distance from smooth. */
+  smooth_z: number | null
+  /** |mean| / sd: ≥ 1 means the kink is usually there (structural). */
+  persistence: number | null
+  smooth_half_life: number | null
+  /** min(|pca_z|, |smooth_z|) signed when they agree, else 0. + rich, − cheap. */
+  score: number
+  confirmed: boolean
+  structural: boolean
+}
+
+export interface KinkFit {
+  product: CurveLab2Product
+  product_label: string
+  asof: string
+  window: number
+  factors: number
+  basis: PcaBasis
+  method: SmoothMethod
+  lam: number
+  threshold: number
+  first_slot: number
+  slots: string[]
+  refs: string[]
+  /** Share of variance the PCA factors explain. */
+  explained: number | null
+  dates: string[]
+  levels: number[][]
+  pca_fitted: number[][]
+  smooth_fitted: number[][]
+  /** As-of 1-month spread curve (slot j minus slot j+1): actual, smooth fit, PCA fit. */
+  spread_curve: { actual: number[]; smooth: number[]; pca: number[] }
+  structures: KinkStructure[]
+  live: LiveCurve | null
+}
+
+export async function getKinks(token: string, q: KinkQuery, signal?: AbortSignal): Promise<KinkFit> {
+  const params = new URLSearchParams({
+    product: q.product,
+    window: String(q.window),
+    factors: String(q.factors),
+    first_slot: String(q.first_slot),
+    slots: String(q.slots),
+    basis: q.basis,
+    method: q.method,
+    lam: String(q.lam),
+    threshold: String(q.threshold),
+  })
+  if (q.asof) params.set("asof", q.asof)
+  if (q.live) params.set("live", "true")
+  const res = await fetch(`${API_URL}/api/curve-fitting/kinks?${params}`, { signal, headers: { Authorization: `Bearer ${token}` } })
+  if (!res.ok) {
+    const err = await res.json().catch(() => null)
+    throw new Error((err && typeof err.detail === "string" && err.detail) || `${res.status} ${res.statusText}`)
+  }
+  return res.json() as Promise<KinkFit>
+}

@@ -75,6 +75,9 @@ class Position(Base):
     realized_pnl: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     # Why the trade was put on, from the Add position dialog; copied onto each journal entry it closes into.
     entry_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Every entry of the current lifecycle ([{fill_id, size, price, at}]), kept after exits consume the
+    # fills; reset when the position flips. Copied onto each journal row it exits into.
+    entry_log: Mapped[list | None] = mapped_column(JSONB, nullable=True)
 
 
 class TradeJournalEntry(Base):
@@ -98,6 +101,8 @@ class TradeJournalEntry(Base):
     closed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     entry_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     exit_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The position's `entry_log` at the time of this exit.
+    entries: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
@@ -128,6 +133,9 @@ class PaperPosition(Base):
     realized_pnl: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     # Why the trade was put on, from the Add position dialog; copied onto each journal entry it closes into.
     entry_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Every entry of the current lifecycle ([{fill_id, size, price, at}]), kept after exits consume the
+    # fills; reset when the position flips. Copied onto each journal row it exits into.
+    entry_log: Mapped[list | None] = mapped_column(JSONB, nullable=True)
 
 
 class PaperTradeJournalEntry(Base):
@@ -151,6 +159,8 @@ class PaperTradeJournalEntry(Base):
     closed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     entry_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     exit_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The position's `entry_log` at the time of this exit.
+    entries: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 

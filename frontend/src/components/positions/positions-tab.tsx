@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { PersonalPositionsPanel } from "@/components/positions/personal-positions-panel"
+import { PositionsFooter } from "@/components/positions/positions-footer"
 import { PositionsGrid } from "@/components/positions/positions-grid"
 import { TeamPositionsPanel } from "@/components/positions/team-positions-panel"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -95,6 +96,8 @@ export function PositionsTab({ active, mode = "live" }: PositionsTabProps) {
       <div className={subTab === "team" ? "min-h-0 flex-1" : "hidden"}>
         <TeamPositionsPanel tickStore={tickStore} active={active && subTab === "team"} mode={mode} />
       </div>
+
+      <PositionsFooter active={active} tickStore={tickStore} positions={positions} mode={mode} />
     </div>
   )
 }

@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { formatDateTime, journalGridColumns, toJournalRow, type JournalGridRow } from "@/components/journal/journal-columns"
 import { JournalAnalyticsPanel, type JournalNotes } from "@/components/journal/journal-analytics"
+import { groupJournalTrades, type JournalTrade } from "@/components/journal/journal-trades"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { AuditTrail } from "@/components/ui/audit-trail"
 import { Button } from "@/components/ui/button"
@@ -62,48 +63,54 @@ export function JournalPanel({ scope, member, active, label, mode = "live" }: Jo
   const [sort, setSort] = useState<SortState>({ key: "opened_at", dir: "asc" })
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  // Kept alongside the grid's row store -- the analytics panel reads the raw entries, the grid reads
-  // the store's rows, and the two are populated and pruned together below.
+  // The raw journal rows (one per exit). The grid shows them rolled up into one trade per position
+  // lifecycle (`trades`), and the store is synced to those below whenever the rows change.
   const [entries, setEntries] = useState<JournalEntry[]>([])
-  // The row last clicked: its entry/exit notes show under the analytics panel's P&L curve.
+  const trades = useMemo(() => groupJournalTrades(entries), [entries])
+  // The row last clicked: its legs and notes show in the analytics panel.
   const [focusedId, setFocusedId] = useState<RowId | null>(null)
-  const focusedEntry = focusedId === null ? null : (entries.find((e) => String(e.id) === String(focusedId)) ?? null)
+  const focusedEntry = focusedId === null ? null : (trades.find((t) => String(t.id) === String(focusedId)) ?? null)
+
+  useEffect(() => {
+    // Replace rather than merge: a trade's id is its latest exit's, so a new partial exit renames
+    // it, and a manager's view can lose rows (a member deleted an entry).
+    const fresh = new Set(trades.map((t) => String(t.id)))
+    const stale = store.getIds().filter((id) => !fresh.has(String(id)))
+    store.applyDeltas({ upsert: trades.map(toJournalRow), remove: stale })
+  }, [trades, store])
 
   useEffect(() => {
     if (!token || !active) return
     const request = memberId !== undefined ? getMemberJournal(token, memberId, mode) : getJournal(token, scope, mode)
     request
       .then((entries: JournalEntry[]) => {
-        // Replace rather than merge: a manager's view can lose rows (a member deleted an entry).
-        const fresh = new Set(entries.map((e) => String(e.id)))
-        const stale = store.getIds().filter((id) => !fresh.has(String(id)))
-        store.applyDeltas({ upsert: entries.map(toJournalRow), remove: stale })
         setEntries(entries)
         setError(null)
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load the trade journal."))
-  }, [token, active, scope, memberId, mode, store])
+  }, [token, active, scope, memberId, mode])
 
   // Only the trade's owner can rewrite its notes, and never from a manager's read-only member view.
   const canEditNotes = memberId === undefined && focusedEntry !== null && user !== null && focusedEntry.owner_id === user.id
 
+  // A trade's notes live on its latest exit's row (the trade's `id`), which the trade reads them from.
   async function saveNotes(entry: JournalEntry, notes: JournalNotes) {
     if (!token) throw new Error("Not signed in.")
     const updated = await updateJournalNotes(token, entry.id, notes, mode)
-    setEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)))
-    store.applyDeltas({ upsert: [toJournalRow(updated)] })
+    setEntries((prev) => prev.map((e) => (e.id === updated.id ? { ...updated, entries: updated.entries ?? e.entries } : e)))
   }
 
   async function deleteSelected() {
     if (!token || selection.size === 0) return
     setDeleting(true)
     setError(null)
-    const ids = [...selection]
+    // Each selected trade takes every exit row it is made of with it.
+    const picked = new Set([...selection].map(String))
+    const ids = trades.filter((t: JournalTrade) => picked.has(String(t.id))).flatMap((t) => t.exits.map((e) => e.id))
     try {
-      await deleteJournalEntries(token, ids.map(Number), mode)
-      store.applyDeltas({ remove: ids })
-      const removed = new Set(ids.map(String))
-      setEntries((prev) => prev.filter((e) => !removed.has(String(e.id))))
+      await deleteJournalEntries(token, ids, mode)
+      const removed = new Set(ids)
+      setEntries((prev) => prev.filter((e) => !removed.has(e.id)))
       setSelection(new Set())
       setConfirmOpen(false)
     } catch (err) {
@@ -124,9 +131,9 @@ export function JournalPanel({ scope, member, active, label, mode = "live" }: Jo
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>
-                  Delete {selection.size} journal {selection.size === 1 ? "entry" : "entries"}?
+                  Delete {selection.size} {selection.size === 1 ? "trade" : "trades"} from the journal?
                 </AlertDialogTitle>
-                <AlertDialogDescription>This removes the record from the trade journal for good. It doesn't reopen the position.</AlertDialogDescription>
+                <AlertDialogDescription>This removes each trade, with all of its partial exits, from the trade journal for good. It doesn't reopen the position.</AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
@@ -163,7 +170,7 @@ export function JournalPanel({ scope, member, active, label, mode = "live" }: Jo
             pane={false}
           />
         </div>
-        <JournalAnalyticsPanel journal={entries} selected={focusedEntry} onSaveNotes={canEditNotes ? saveNotes : undefined} />
+        <JournalAnalyticsPanel journal={entries} trades={trades} selected={focusedEntry} onSaveNotes={canEditNotes ? saveNotes : undefined} />
       </div>
     </div>
   )

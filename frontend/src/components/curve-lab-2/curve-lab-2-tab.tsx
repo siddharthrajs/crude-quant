@@ -4,14 +4,16 @@ import { CorrelationsView } from "./correlations-view"
 import { CurvesView } from "./curves-view"
 import { DistributionView } from "./distribution-view"
 import { RollTransitionView } from "./roll-transition-view"
+import { SeasonalityView } from "./seasonality-view"
 
 // Curve Lab 2: the Curves view (one strategy's forward curve scrubbed day by day) and the Correlations view
 // (rolling correlations between two strategies' points) and the Distribution view (a strategy's histogram on the
 // days a set of conditions hold) and the Roll transition view (the 2nd-month contract followed across the front's
-// expiry, in sections), switched by a centered sub-tab nav.
+// expiry, in sections) and the Seasonality view (a contract-month strategy against the same months of earlier years),
+// switched by a centered sub-tab nav.
 
-type SubTab = "curves" | "correlations" | "distribution" | "roll"
-const SUB_TABS: SubTab[] = ["curves", "correlations", "distribution", "roll"]
+type SubTab = "curves" | "correlations" | "distribution" | "roll" | "seasonality"
+const SUB_TABS: SubTab[] = ["curves", "correlations", "distribution", "roll", "seasonality"]
 const STORAGE_KEY = "crude-quant-curve-lab-2-subtab"
 
 function loadSubTab(): SubTab {
@@ -47,6 +49,7 @@ export function CurveLab2Tab() {
             <TabsTrigger value="correlations">Correlations</TabsTrigger>
             <TabsTrigger value="distribution">Distribution</TabsTrigger>
             <TabsTrigger value="roll">Roll transition</TabsTrigger>
+            <TabsTrigger value="seasonality">Seasonality</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -56,6 +59,7 @@ export function CurveLab2Tab() {
       <div className={subTab === "correlations" ? "min-h-0 flex-1" : "hidden"}>{visited.has("correlations") && <CorrelationsView />}</div>
       <div className={subTab === "distribution" ? "min-h-0 flex-1" : "hidden"}>{visited.has("distribution") && <DistributionView />}</div>
       <div className={subTab === "roll" ? "min-h-0 flex-1" : "hidden"}>{visited.has("roll") && <RollTransitionView />}</div>
+      <div className={subTab === "seasonality" ? "min-h-0 flex-1" : "hidden"}>{visited.has("seasonality") && <SeasonalityView />}</div>
     </div>
   )
 }
