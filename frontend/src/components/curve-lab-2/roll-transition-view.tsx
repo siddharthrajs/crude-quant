@@ -27,6 +27,7 @@ import {
 import { FullscreenPanel } from "./fullscreen-panel"
 import { CHART_H, SECTION_FILL, line, offsetLayout, offsets, type Built } from "./roll-chart-layout"
 import { ChartPanel } from "./roll-charts"
+import { RollCurveSection } from "./roll-curve-section"
 import { RollFlowSection } from "./roll-flow-section"
 import { fieldClass, useMeta } from "./shared"
 
@@ -364,8 +365,10 @@ export function RollTransitionView() {
             </span>
           </div>
 
+          <RollCurveSection product={state.product} strategy={state.strategy} sections={sections} />
+
           <div className="grid gap-2 xl:grid-cols-2">
-            <ChartPanel title={`This roll: ${data.strategy_label.toLowerCase()} across ${selected.out}'s expiry`} sub={`change from E, ${unit}`} build={buildThis} revision={`this|${revision}`} />
+            <ChartPanel title={`This roll:${data.strategy_label.toLowerCase()} across ${selected.out}'s expiry`} sub={`change from E, ${unit}`} build={buildThis} revision={`this|${revision}`} />
             <ChartPanel
               title={`Typical roll: incoming ${data.strategy_label.toLowerCase()}`}
               sub={`${history.length} past rolls · change from E, ${unit}`}

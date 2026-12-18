@@ -296,3 +296,62 @@ export interface CurveSeasonality {
 
 export const getCurveSeasonality = (token: string, q: { legs: DistributionLeg[]; price: CurveLab2Price }, signal?: AbortSignal) =>
   call<CurveSeasonality>(token, "/api/curve-lab-2/seasonality", { method: "POST", body: JSON.stringify(q), signal })
+
+// Roll transition across the whole curve (backend/app/routers/curve_lab_2_roll_curve.py): every front expiry, with the
+// outright prices of N, N+1, ... so the strategy can be built at every position (lib/roll-curve.ts).
+
+/** One position's context at the start of the window (E−21): the strategy starting in contract N+p−1. */
+export interface RollCurvePosition {
+  /** Mean daily change of the same contracts over the 250 settlement days before the window: their usual drift. */
+  base: number | null
+  /** St. dev. of those daily changes. */
+  vol: number | null
+  level: number | null
+  /** Level as a percentile of its generic slot over those 250 days. */
+  level_pct: number | null
+  /** Median of the slot it rolls into minus median of its own slot, over those 250 days. */
+  rolldown: number | null
+  /** The same gap on the window's first day. */
+  rolldown_static: number | null
+}
+
+export interface RollCurveEvent {
+  /** The expiring front contract (N). */
+  out: string
+  expiry: string
+  /** The roll still running: E is after the latest settlement (its offset is estimated from weekdays). */
+  live: boolean
+  /** Contracts N, N+1, ... (rows of px). */
+  rows: (string | null)[]
+  /** One per offset −window .. +window; null past the latest settlement. */
+  dates: (string | null)[]
+  /** px[k][i]: contract N+k at offset i − window; null once it has expired. */
+  px: (number | null)[][]
+  /** Offsets inside the index roll (5th–9th settlement day of the month). */
+  index_roll: boolean[]
+  /** c1 − c2 at the window's start, and its percentile over the 750 days before. */
+  front_spread: number | null
+  front_spread_pct: number | null
+  /** Offset of the other product's front expiry, if inside the window. */
+  other_expiry: number | null
+  /** Index p − 1 = position p (generic slot c(p) before E); null when the curve is not that long. */
+  positions: (RollCurvePosition | null)[]
+}
+
+export interface RollCurve {
+  product: CurveLab2Product
+  product_label: string
+  other_label: string
+  strategy: CurveLab2Strategy
+  strategy_label: string
+  weights: number[]
+  depth: number
+  price: CurveLab2Price
+  window: number
+  base_days: number
+  last: string
+  events: RollCurveEvent[]
+}
+
+export const getRollCurve = (token: string, q: { product: CurveLab2Product; strategy: CurveLab2Strategy; price: CurveLab2Price }, signal?: AbortSignal) =>
+  call<RollCurve>(token, `/api/curve-lab-2/roll-curve?${new URLSearchParams(q)}`, { signal })

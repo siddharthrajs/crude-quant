@@ -97,7 +97,7 @@ export function PositionsTab({ active, mode = "live" }: PositionsTabProps) {
         <TeamPositionsPanel tickStore={tickStore} active={active && subTab === "team"} mode={mode} />
       </div>
 
-      <PositionsFooter active={active} tickStore={tickStore} positions={positions} mode={mode} />
+      <PositionsFooter active={active} tickStore={tickStore} positions={positions} journal={journal} mode={mode} />
     </div>
   )
 }
