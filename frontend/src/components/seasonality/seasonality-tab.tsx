@@ -6,11 +6,9 @@ import { SummaryBar } from "@/components/seasonality/summary-bar"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useAuth } from "@/hooks/use-auth"
-import { getInstruments } from "@/lib/api"
 import { buildLines, parseYearList, toCsv, type Align, type ViewMode } from "@/lib/seasonality"
-import { getSeasonality, type SeasonalityResult, type StrategyInput } from "@/lib/seasonality-api"
-import { addWatchlistItem, type WatchSettings } from "@/lib/watchlist-api"
-import { measureRanges, mergeLegs } from "@/lib/watchlist-range"
+import { getSeasonality, type SeasonalityResult } from "@/lib/seasonality-api"
+import { forwardTenors } from "@/lib/tenor"
 import { computeLevelStats, computeRange, type RangeBasis } from "@/lib/seasonality-stats"
 
 // Up to five strategies are summed into one position (see backend/app/routers/seasonality.py); this tab draws
@@ -21,7 +19,8 @@ import { computeLevelStats, computeRange, type RangeBasis } from "@/lib/seasonal
 
 const STORAGE_KEY = "crude-quant-seasonality"
 const FETCH_YEARS = 8
-const EMPTY_TENORS: TenorsByProduct = { WTI: [], Brent: [], CLBZZ: [] }
+/** How many forward months each product offers a weight cell for, from next month on. */
+const FORWARD_MONTHS = 24
 
 type YearMode = "last" | "custom"
 
@@ -86,7 +85,11 @@ const fieldClass = "h-7 rounded-md border border-input bg-transparent px-2 text-
 export function SeasonalityTab() {
   const { token } = useAuth()
   const [state, setState] = useState<Persisted>(loadPersisted)
-  const [tenors, setTenors] = useState<TenorsByProduct>(EMPTY_TENORS)
+  // One weight cell per forward month, per supported product, in contract order.
+  const [tenors] = useState<TenorsByProduct>(() => {
+    const months = forwardTenors(FORWARD_MONTHS)
+    return { WTI: months, Brent: months, CLBZZ: months }
+  })
   const [result, setResult] = useState<SeasonalityResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -100,23 +103,6 @@ export function SeasonalityTab() {
     }
   }, [state])
 
-  // One weight cell per outright in instruments.json, per supported product, in contract order.
-  useEffect(() => {
-    const ctl = new AbortController()
-    getInstruments(ctl.signal)
-      .then((all) => {
-        const next: TenorsByProduct = { WTI: [], Brent: [], CLBZZ: [] }
-        for (const i of [...all].sort((a, b) => a.sort_key.join().localeCompare(b.sort_key.join(), undefined, { numeric: true }))) {
-          if (i.instrument_type === "OUTRIGHT" && i.product in next) next[i.product as keyof TenorsByProduct].push(i.tenor)
-        }
-        setTenors(next)
-      })
-      .catch((e: unknown) => {
-        if (!ctl.signal.aborted) setError(e instanceof Error ? e.message : "Could not load instruments")
-      })
-    return () => ctl.abort()
-  }, [])
-
   const request = useMemo(
     // Strategies are unit-sized: a stale `size` from an older saved state is ignored.
     () => state.strategies.map(({ product, enabled, weights }) => ({ product, size: 1, enabled, weights })),
@@ -128,9 +114,6 @@ export function SeasonalityTab() {
   // was (flagged stale) until the next press; the view controls below only re-shape the data already fetched.
   const inflight = useRef<AbortController | null>(null)
   const [plottedKey, setPlottedKey] = useState<string | null>(null)
-  // The strategies behind the chart on screen, which is what "Add to watchlist" saves (not edits made since).
-  const [plottedStrategies, setPlottedStrategies] = useState<StrategyInput[] | null>(null)
-  const [watchNote, setWatchNote] = useState<{ ok: boolean; text: string } | null>(null)
   const requestKey = JSON.stringify(request)
   const stale = plottedKey !== null && plottedKey !== requestKey
   useEffect(() => () => inflight.current?.abort(), [])
@@ -145,7 +128,6 @@ export function SeasonalityTab() {
       .then((r) => {
         setResult(r)
         setPlottedKey(requestKey)
-        setPlottedStrategies(request)
         setError(null)
       })
       .catch((e: unknown) => {
@@ -189,39 +171,6 @@ export function SeasonalityTab() {
   )
   const modeInfo = MODES.find((m) => m.value === state.mode) ?? MODES[0]
   const statsRef = useRef<HTMLDivElement>(null)
-
-  /** Saves the plotted combination with both its base ranges (daily change and price level), using the years / window / width on screen. */
-  const addToWatchlist = async () => {
-    if (!token || !shown || !plottedStrategies) return
-    const legs = mergeLegs(plottedStrategies)
-    const settings: WatchSettings = {
-      shifts: shown.series.filter((s) => years.has(s.year)).map((s) => s.shift),
-      min_days: state.minDays,
-      max_days: state.maxDays,
-      sigma: state.sigma,
-      basis: state.basis,
-      remove_spikes: state.removeSpikes,
-    }
-    // Both ranges are measured the way the summary bar above the chart measures one, whatever the chart is showing.
-    const measured = legs.length > 0 && settings.shifts.length > 0 ? measureRanges(shown, settings) : null
-    if (!measured) {
-      setWatchNote({ ok: false, text: "Not enough data to measure a base range for this combination." })
-      return
-    }
-    try {
-      await addWatchlistItem(token, { name: shown.label, legs, settings, ranges: measured.ranges, range_as_of: measured.asOf })
-      const text = (label: string, r: { lo: number; hi: number } | null) => (r ? `${label} ${r.lo.toFixed(2)} → ${r.hi.toFixed(2)}` : `${label} not measurable`)
-      setWatchNote({ ok: true, text: `Added: ${text("daily change", measured.ranges.change)}; ${text("level", measured.ranges.level)}.` })
-    } catch (e) {
-      setWatchNote({ ok: false, text: e instanceof Error ? e.message : "Could not add to the watchlist." })
-    }
-  }
-
-  useEffect(() => {
-    if (!watchNote) return
-    const timer = setTimeout(() => setWatchNote(null), 6000)
-    return () => clearTimeout(timer)
-  }, [watchNote])
 
   const download = () => {
     const url = URL.createObjectURL(new Blob([toCsv(lines, state.align)], { type: "text/csv" }))
@@ -299,11 +248,7 @@ export function SeasonalityTab() {
         <Button variant="outline" size="sm" disabled={lines.length === 0} onClick={download}>
           Download CSV
         </Button>
-        <Button variant="outline" size="sm" disabled={!shown || stale || !token} onClick={addToWatchlist} title={stale ? "Press Plot first: the watchlist saves what is plotted" : "Watch this combination's live price against its base range"}>
-          ★ Add to watchlist
-        </Button>
         {stale && <span className="text-amber-500">Strategy changed — press Plot to update the chart.</span>}
-        {watchNote && <span className={watchNote.ok ? "text-emerald-500" : "text-destructive"}>{watchNote.text}</span>}
       </div>
 
       <p className="text-xs text-muted-foreground">

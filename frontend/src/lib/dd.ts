@@ -3,7 +3,7 @@
 //   GD  weights on generic slots "c1", "c2", ...
 //   RD  weights on calendar months, shown as the contracts from today's front month ("Z26", "F27", ...). Only the
 //       months and the years between them count: Z26 - F27 is the Dec/Jan spread in every year, rolling to the
-//       next year at its first leg's expiry (backend/app/qh/dd.py).
+//       next year at its first leg's expiry (the backend's DD study, behind backend/app/routers/dd.py).
 
 import type { DDContract, DDMeta, DDMode, DDProduct, DDRunRequest, DDStrategy } from "@/lib/dd-api"
 

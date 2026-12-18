@@ -6,7 +6,7 @@ export interface PositionGridRow extends PositionRow {
   raw: Position
 }
 
-export function toGridRow(position: Position, mark: number | null, pnl: number | null): PositionGridRow {
+export function toGridRow(position: Position): PositionGridRow {
   return {
     id: String(position.id),
     book: position.product,
@@ -14,9 +14,6 @@ export function toGridRow(position: Position, mark: number | null, pnl: number |
     position: position.side === "long" ? position.size : -position.size,
     quantityUnit: "contracts",
     average: position.average_price,
-    mark,
-    dayPnl: pnl,
-    totalPnl: pnl,
     raw: position,
   }
 }

@@ -1,11 +1,9 @@
-"""HTTP API of the news-impact study (bursts in the front CL / CO outright, traced to headlines). See pipeline.py."""
+"""HTTP API of the news-impact study (bursts in the front CL / CO outright, traced to headlines). See lag.py.
 
-import asyncio
+Read-only: the bursts, attributions and reactions are built elsewhere and read from the news_impact tables."""
+
 import json
 from datetime import datetime, timezone
-from functools import lru_cache
-from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import asyncpg
 import numpy as np
@@ -14,18 +12,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.dependencies import get_current_user
 from app.db.models import User
-from app.news_impact import build, keywords
-from app.news_impact import tas_cache as C
-from app.news_impact.pipeline import LAG_MAX, LAG_MIN
+from app.config import settings
+from app.news_impact import keywords
+from app.news_impact.lag import LAG_MAX, LAG_MIN
 
 router = APIRouter(prefix="/api/news-impact", tags=["news-impact"])
-LONDON = ZoneInfo("Europe/London")
 TRACE_BEFORE, TRACE_AFTER = 300, 300
-_tasks: set[asyncio.Task] = set()
 
 
 async def _conn() -> asyncpg.Connection:
-    return await asyncpg.connect(build.dsn())
+    return await asyncpg.connect(settings.database_url.replace("postgresql+asyncpg://", "postgresql://"))
 
 
 def _iso(ts: datetime | None) -> str | None:
@@ -48,10 +44,7 @@ async def status(user: User = Depends(get_current_user)) -> dict:
         counts = await conn.fetch("SELECT product, count(*) n, count(*) FILTER (WHERE scheduled) sched FROM news_impact.events GROUP BY 1")
     finally:
         await conn.close()
-    cached = {root: len(C.cached_days(root)) for root in C.PRODUCTS}
     return {
-        "job": build.state,
-        "cached_days": cached,
         "build": None if b is None else {
             "id": b["id"], "built_at": _iso(b["built_at"]), "first_day": b["first_day"].isoformat() if b["first_day"] else None,
             "last_day": b["last_day"].isoformat() if b["last_day"] else None,
@@ -61,16 +54,6 @@ async def status(user: User = Depends(get_current_user)) -> dict:
         "events": {r["product"]: {"total": r["n"], "scheduled": r["sched"]} for r in counts},
         "lag_window": [LAG_MIN, LAG_MAX],
     }
-
-
-@router.post("/update")
-async def update(fetch: bool = True, user: User = Depends(get_current_user)) -> dict:
-    if not build.state["running"]:
-        task = asyncio.create_task(build.run_update(fetch=fetch))
-        _tasks.add(task)
-        task.add_done_callback(_tasks.discard)
-        build.state.update(running=True, phase="starting")
-    return build.state
 
 
 def _headline(r: asyncpg.Record) -> dict:
@@ -119,11 +102,6 @@ async def events(
     return out
 
 
-@lru_cache(maxsize=8)
-def _seconds(path: Path) -> pd.DataFrame:
-    return C.per_second(path)
-
-
 @router.get("/events/{event_id}")
 async def event_detail(event_id: int, user: User = Depends(get_current_user)) -> dict:
     conn = await _conn()
@@ -141,24 +119,11 @@ async def event_detail(event_id: int, user: User = Depends(get_current_user)) ->
             datetime.fromtimestamp(onset + TRACE_AFTER, timezone.utc).replace(tzinfo=None))
     finally:
         await conn.close()
-    trace = None
-    day = datetime.fromtimestamp(onset, timezone.utc).astimezone(LONDON).date()
-    path = C.cached_days(r["product"]).get(day)
-    if path is not None:
-        s = await asyncio.to_thread(_seconds, path)
-        w = s.loc[onset - TRACE_BEFORE : onset + TRACE_AFTER]
-        trace = {
-            "t": (w.index.to_numpy() - onset).tolist(),
-            "px": w["px"].round(4).tolist(),
-            "vol": w["vol"].astype(int).tolist(),
-            "net": w["net"].astype(int).tolist(),
-        }
     e = _event(r)
     e["headlines"] = [_headline(c) for c in cands]
     e["nearby"] = [{"id": h["id"], "title": h["title"], "category": h["category"], "kind": h["kind"],
                     "published_at": _iso(h["published_at"]),
                     "offset_s": int(h["published_at"].replace(tzinfo=timezone.utc).timestamp()) - onset} for h in nearby]
-    e["trace"] = trace
     return e
 
 

@@ -1,10 +1,7 @@
-// Resolves a strategy code + tenor to a weighted leg list purely in terms of live-feed instruments,
-// so a position's mark can be priced client-side (see `position-pricing.ts`) without any backend
-// pricing support. Mirrors -- and generalizes to any N-month spacing -- the same "difference of two
-// narrower structures" pattern the backend already uses for its double-flies
-// (`build_dfly_structures` in `backend/app/lightstreamer/structures.py`): a real quoted instrument is
-// preferred when the feed has one, and only synthesized from outrights when it doesn't.
-import type { InstrumentRecord } from "@/lib/api"
+// Resolves a strategy code + tenor to a weighted list of outright legs, e.g. a 1MF at X26 is
+// X26 - 2xZ26 + F27. Every leg is an outright month (`outrightItem`), so any position nets down to
+// outright lots per month without an instrument catalogue. Spreads, flies and double flies are built as
+// differences of narrower structures, generalized to any N-month spacing.
 import { addMonths } from "@/lib/tenor"
 
 export interface Leg {
@@ -23,19 +20,17 @@ export const STRATEGY_CODES = [
   "1MDF12",
 ] as const
 
-/** The 1:2 double-fly is only offered for these products and front tenors -- the same set the backend
- * builds its `dfly12` structures for (`build_dfly12_structures` in `structures.py`). */
-const DFLY12_PRODUCTS = new Set(["Brent", "WTI", "CLBZZ"])
-const DFLY12_TENORS = new Set(["Z26", "F27", "G27", "H27", "J27"])
-
 export type StrategyCode = (typeof STRATEGY_CODES)[number]
 
-function findInstrument(product: string, type: string, tenor: string, instruments: InstrumentRecord[]): InstrumentRecord | undefined {
-  return instruments.find((i) => i.product === product && i.instrument_type === type && i.tenor === tenor)
+/** The leg id of one outright month: "Brent:X26". */
+export function outrightItem(product: string, tenor: string): string {
+  return `${product}:${tenor}`
 }
 
-function outrightItem(product: string, tenor: string, instruments: InstrumentRecord[]): string | null {
-  return findInstrument(product, "OUTRIGHT", tenor, instruments)?.item ?? null
+/** The tenor an `outrightItem` id names, or null for any other leg id (e.g. one booked before legs were outright months). */
+export function outrightTenor(item: string): string | null {
+  const m = /:([FGHJKMNQUVXZ]\d{2})$/.exec(item)
+  return m ? m[1]! : null
 }
 
 function negate(legs: Leg[]): Leg[] {
@@ -51,55 +46,41 @@ function mergeLegs(...groups: Leg[][]): Leg[] {
   return [...byItem.entries()].filter(([, weight]) => Math.abs(weight) > 1e-9).map(([item, weight]) => ({ item, weight }))
 }
 
-/** N-month spread starting at `tenor`, front minus back like the quoted spreads: the live `{N}MS` instrument when
- * one is quoted (every 1MS, Brent's quarterly 3MS and half-yearly 6MS), else OUT(tenor) − OUT(tenor+N). */
-function spreadLegs(product: string, tenor: string, n: number, instruments: InstrumentRecord[]): Leg[] | null {
-  const direct = findInstrument(product, `${n}MS`, `${tenor}-${addMonths(tenor, n)}`, instruments)
-  if (direct) return [{ item: direct.item, weight: 1 }]
-  const near = outrightItem(product, tenor, instruments)
-  const far = outrightItem(product, addMonths(tenor, n), instruments)
-  return near && far ? [{ item: near, weight: 1 }, { item: far, weight: -1 }] : null
+/** N-month spread starting at `tenor`, front minus back: OUT(tenor) - OUT(tenor+N). */
+function spreadLegs(product: string, tenor: string, n: number): Leg[] {
+  return [
+    { item: outrightItem(product, tenor), weight: 1 },
+    { item: outrightItem(product, addMonths(tenor, n)), weight: -1 },
+  ]
 }
 
-/** N-month fly centered at `tenor`: the live `FLY` instrument (the market's own "1-month fly") when N is 1 and one is quoted, else spread(tenor,N) − spread(tenor+N,N). */
-function flyLegs(product: string, tenor: string, n: number, instruments: InstrumentRecord[]): Leg[] | null {
-  if (n === 1) {
-    const direct = findInstrument(product, "FLY", tenor, instruments)
-    if (direct) return [{ item: direct.item, weight: 1 }]
-  }
-  const near = spreadLegs(product, tenor, n, instruments)
-  const far = near && spreadLegs(product, addMonths(tenor, n), n, instruments)
-  return near && far ? mergeLegs(near, negate(far)) : null
+/** N-month fly at `tenor`: spread(tenor,N) - spread(tenor+N,N). */
+function flyLegs(product: string, tenor: string, n: number): Leg[] {
+  return mergeLegs(spreadLegs(product, tenor, n), negate(spreadLegs(product, addMonths(tenor, n), n)))
 }
 
-/** N-month double-fly at `tenor`: fly(tenor,N) − fly(tenor+N,N). */
-function doubleFlyLegs(product: string, tenor: string, n: number, instruments: InstrumentRecord[]): Leg[] | null {
-  const near = flyLegs(product, tenor, n, instruments)
-  const far = near && flyLegs(product, addMonths(tenor, n), n, instruments)
-  return near && far ? mergeLegs(near, negate(far)) : null
+/** N-month double-fly at `tenor`: fly(tenor,N) - fly(tenor+N,N). */
+function doubleFlyLegs(product: string, tenor: string, n: number): Leg[] {
+  return mergeLegs(flyLegs(product, tenor, n), negate(flyLegs(product, addMonths(tenor, n), n)))
 }
 
-/** 1:2 1-month double-fly at `tenor`: fly(tenor,1) − 2×fly(tenor+1,1), e.g. Z26 1MF vs 2×F27 1MF. */
-function doubleFly12Legs(product: string, tenor: string, instruments: InstrumentRecord[]): Leg[] | null {
-  if (!DFLY12_PRODUCTS.has(product) || !DFLY12_TENORS.has(tenor)) return null
-  const near = flyLegs(product, tenor, 1, instruments)
-  const far = near && flyLegs(product, addMonths(tenor, 1), 1, instruments)
-  return near && far ? mergeLegs(near, far.map((l) => ({ item: l.item, weight: -2 * l.weight }))) : null
+/** 1:2 1-month double-fly at `tenor`: fly(tenor,1) - 2xfly(tenor+1,1), e.g. Z26 1MF vs 2xF27 1MF. */
+function doubleFly12Legs(product: string, tenor: string): Leg[] {
+  const far = flyLegs(product, addMonths(tenor, 1), 1)
+  return mergeLegs(flyLegs(product, tenor, 1), far.map((l) => ({ item: l.item, weight: -2 * l.weight })))
 }
 
-/** Resolves any `STRATEGY_CODES` entry at `tenor` to a weighted leg list; `null` if a required outright is out of the live forward curve. */
-export function resolveStrategy(code: string, product: string, tenor: string, instruments: InstrumentRecord[]): Leg[] | null {
-  if (code === "OUT") {
-    const item = outrightItem(product, tenor, instruments)
-    return item ? [{ item, weight: 1 }] : null
-  }
-  if (code === "1MDF12") return doubleFly12Legs(product, tenor, instruments)
+/** Resolves any `STRATEGY_CODES` entry at `tenor` to its outright legs; `null` for an unknown code or tenor. */
+export function resolveStrategy(code: string, product: string, tenor: string): Leg[] | null {
+  if (!/^[FGHJKMNQUVXZ]\d{2}$/.test(tenor)) return null
+  if (code === "OUT") return [{ item: outrightItem(product, tenor), weight: 1 }]
+  if (code === "1MDF12") return doubleFly12Legs(product, tenor)
   const m = /^(\d+)M(S|F|DF)$/.exec(code)
   if (!m) return null
   const n = Number(m[1])
-  if (m[2] === "S") return spreadLegs(product, tenor, n, instruments)
-  if (m[2] === "F") return flyLegs(product, tenor, n, instruments)
-  return doubleFlyLegs(product, tenor, n, instruments)
+  if (m[2] === "S") return spreadLegs(product, tenor, n)
+  if (m[2] === "F") return flyLegs(product, tenor, n)
+  return doubleFlyLegs(product, tenor, n)
 }
 
 /** "X26 1MF": the tenor first, then the strategy code. The 1:2 double-fly also spells out its two flies,

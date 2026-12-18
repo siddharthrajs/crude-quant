@@ -98,7 +98,7 @@ function TermHeadlines({ term, product, scope, onShowBursts }: { term: string; p
   )
 }
 
-export function KeywordsView({ onShowBursts, revision }: { onShowBursts: (term: string) => void; revision: number }) {
+export function KeywordsView({ onShowBursts }: { onShowBursts: (term: string) => void }) {
   const { token } = useAuth()
   const [product, setProduct] = useState<NiProduct>("CL")
   const [scope, setScope] = useState<Scope>("relevant")
@@ -108,7 +108,7 @@ export function KeywordsView({ onShowBursts, revision }: { onShowBursts: (term: 
   const [error, setError] = useState<string | null>(null)
   const [picked, setSelected] = useState<string | null>(null)
   const [store] = useState(() => createRowStore<Row>({ getRowId: (r) => r.id }))
-  const reqKey = `${product}|${scope}|${minN}|${revision}`
+  const reqKey = `${product}|${scope}|${minN}`
   const data = loaded?.key === reqKey ? loaded.value : null
 
   useEffect(() => {
@@ -116,12 +116,12 @@ export function KeywordsView({ onShowBursts, revision }: { onShowBursts: (term: 
     const ac = new AbortController()
     getNiKeywords(token, product, scope, minN, ac.signal)
       .then((d) => {
-        setLoaded({ key: `${product}|${scope}|${minN}|${revision}`, value: d })
+        setLoaded({ key: `${product}|${scope}|${minN}`, value: d })
         setError(null)
       })
       .catch((e: unknown) => !(e instanceof DOMException && e.name === "AbortError") && setError(e instanceof Error ? e.message : "Could not load keywords"))
     return () => ac.abort()
-  }, [token, product, scope, minN, revision])
+  }, [token, product, scope, minN])
 
   const rows = useMemo(() => (data?.terms ?? []).map((t) => ({ ...t, id: t.term })), [data])
   useEffect(() => {
@@ -179,7 +179,7 @@ export function KeywordsView({ onShowBursts, revision }: { onShowBursts: (term: 
                 if (row) setSelected(row.term)
               }}
               getRowProps={(row) => (row.term === selected ? { className: "bg-accent/40" } : undefined)}
-              emptyState={<div className="p-3 text-xs text-muted-foreground">{data ? "No terms yet — run an update." : "Loading…"}</div>}
+              emptyState={<div className="p-3 text-xs text-muted-foreground">{data ? "No terms yet." : "Loading…"}</div>}
             />
           )}
         </PanelContent>

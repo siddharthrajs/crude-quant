@@ -1,42 +1,25 @@
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { FeedHealth, type FeedDescriptor } from "@/components/ui/feed-health"
 import { StatusBar } from "@/components/ui/status-bar"
 import { Workspace, type WorkspaceApi } from "@/components/ui/workspace"
-import { CurvePanel } from "@/components/dashboard/curve-panel"
-import { useDashboardData } from "@/components/dashboard/dashboard-context"
 import { DashboardDataProvider } from "@/components/dashboard/dashboard-data"
-import { MarketPanel } from "@/components/dashboard/market-panel"
 import { NewsPanel } from "@/components/dashboard/news-panel"
-import { PnlPanel } from "@/components/dashboard/pnl-panel"
-import { PositionsPanel } from "@/components/dashboard/positions-panel"
-import { WatchlistPanel } from "@/components/dashboard/watchlist-panel"
 import { useAuth } from "@/hooks/use-auth"
 
 // The home dashboard: a tradecn Workspace, so every panel can be dragged, tabbed, floated or resized, and the
 // arrangement is remembered. Panels read their data from DashboardDataProvider, wherever the dock puts them.
 
-const LAYOUT_KEY = "dashboard.workspace.v1"
+// v2: the layout holds only the news panel; a v1 layout names panels that no longer exist.
+const LAYOUT_KEY = "dashboard.workspace.v2"
 
 // Defined once at module level: a new object would re-render every panel.
-const PANELS = { pnl: PnlPanel, curve: CurvePanel, news: NewsPanel, positions: PositionsPanel, watchlist: WatchlistPanel, market: MarketPanel }
+const PANELS = { news: NewsPanel }
 type Kind = keyof typeof PANELS
-const TITLES: Record<Kind, string> = { pnl: "P&L", curve: "Curve", news: "News squawk", positions: "Positions", watchlist: "Watchlist", market: "Markets" }
+const TITLES: Record<Kind, string> = { news: "News squawk" }
 
-/** P&L strip across the top; curve over positions / watchlist / markets on the left; the news squawk down the right. */
+/** The news squawk, filling the workspace. */
 function seedLayout(api: WorkspaceApi) {
-  const add = (kind: Kind, position?: { reference?: string; direction: "left" | "right" | "above" | "below" | "within" }) => api.addPanel({ kind, id: kind, title: TITLES[kind], position, focus: false })
-  add("pnl")
-  add("curve", { reference: "pnl", direction: "below" })
-  add("news", { reference: "curve", direction: "right" })
-  add("positions", { reference: "curve", direction: "below" })
-  add("watchlist", { reference: "positions", direction: "right" })
-  add("market", { reference: "watchlist", direction: "right" })
-
-  const size = (id: Kind, box: { width?: number; height?: number }) => api.dockview.getPanel(id)?.group.api.setSize(box)
-  size("pnl", { height: 118 })
-  size("news", { width: 440 })
-  size("positions", { height: 300 })
+  api.addPanel({ kind: "news", id: "news", title: TITLES.news, focus: false })
 }
 
 function readSavedLayout(): unknown {
@@ -50,17 +33,8 @@ function readSavedLayout(): unknown {
 
 function DashboardBody() {
   const { user } = useAuth()
-  const { tickStatus, tickLastMessageAt, news } = useDashboardData()
   const [api, setApi] = useState<WorkspaceApi | null>(null)
   const [saved] = useState(readSavedLayout)
-
-  const feeds: FeedDescriptor[] = useMemo(
-    () => [
-      { id: "market", label: "Market data", state: tickStatus === "open" ? "connected" : tickStatus === "connecting" ? "connecting" : "disconnected", lane: "coalesced", lastMessageAt: tickLastMessageAt, dropped: 0 },
-      { id: "news", label: "CNS news", state: news.status === "open" ? "connected" : news.status === "connecting" ? "connecting" : "disconnected", lane: "ordered", lastMessageAt: news.lastMessageAt },
-    ],
-    [tickStatus, tickLastMessageAt, news.status, news.lastMessageAt],
-  )
 
   const reset = useCallback(() => {
     if (!api) return
@@ -102,14 +76,13 @@ function DashboardBody() {
           { label: "IST", zone: "Asia/Kolkata" },
         ]}
         user={user?.username}
-        left={<FeedHealth compact feeds={feeds} />}
       />
     </div>
   )
 }
 
 export interface DashboardTabProps {
-  /** Whether the Dashboard tab is the one showing; the tab stays mounted, so becoming active refetches positions and the watchlist. */
+  /** Whether the Dashboard tab is the one showing (the tab stays mounted once visited). */
   active: boolean
 }
 

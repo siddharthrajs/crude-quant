@@ -8,7 +8,7 @@ A strategy is weighted legs and its own mode:
       On each day the strategy holds the nearest year whose first leg (earliest delivery) has not expired, so it
       moves on to the next year the day after that leg's expiry.
 Strategies of both modes can be combined (e.g. a GD target filtered on an RD base). The strategy is priced on
-every common trading day of the products it uses as the weighted sum of its legs' closes (app/qh/curve.py).
+every common trading day of the products it uses as the weighted sum of its legs' closes (app/market/curve.py).
 
 A day is *stale* for a strategy when any leg did not trade that day: the leg is then priced at its last close,
 and the day is dropped from the analysis unless `include_stale` is set.
@@ -23,8 +23,8 @@ from datetime import date
 
 import numpy as np
 
-from app.qh.curve import Curve
-from app.qh.products import PRODUCTS
+from app.market.curve import Curve
+from app.market.products import PRODUCTS
 from app.quant.calendar import MONTH_CODES, key_of
 
 HORIZONS = (1, 5, 10)

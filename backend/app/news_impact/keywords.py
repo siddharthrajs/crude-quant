@@ -1,7 +1,7 @@
 """Which words in a headline go with a panic burst.
 
 Each narrative headline with market data around it (news_impact.headline_reactions) is a trial; it is a hit when a
-burst started in the window before it, weighted by how typical that lag is (pipeline.lag_weight -- a burst 40 s
+burst started in the window before it, weighted by how typical that lag is (lag.lag_weight -- a burst 40 s
 before counts fully, one 2 minutes before a quarter). A term's hit rate is compared with every headline's (`base`):
 `lift` is the hit rate shrunk toward the base by SHRINK pseudo-headlines, over the base; `z` is how many binomial
 standard deviations the hits sit above what the base rate predicts. Terms are words and adjacent word pairs, after
@@ -18,7 +18,7 @@ import asyncpg
 import numpy as np
 import pandas as pd
 
-from app.news_impact.pipeline import lag_weight
+from app.news_impact.lag import lag_weight
 
 SHRINK = 5.0
 RELEVANT = ("geo_risk", "oil_direct")
@@ -36,10 +36,6 @@ KEEP_SHORT = {"us", "uk", "eu", "un", "uae", "opec", "iea", "eia", "api", "fed",
 TOKEN = re.compile(r"[a-z][a-z'\-]*")
 
 _cache: dict[tuple, dict] = {}
-
-
-def invalidate() -> None:
-    _cache.clear()
 
 
 def tokens(title: str) -> set[str]:

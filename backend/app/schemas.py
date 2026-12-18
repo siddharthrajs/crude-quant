@@ -6,17 +6,6 @@ from pydantic import BaseModel, Field
 Role = Literal["admin", "manager", "member"]
 
 
-class InstrumentOut(BaseModel):
-    item: str
-    instrument_id: str
-    product: str
-    product_label: str
-    tenor: str
-    label: str
-    instrument_type: str
-    sort_key: list[int]
-
-
 class LegIn(BaseModel):
     item: str
     weight: float
@@ -25,19 +14,6 @@ class LegIn(BaseModel):
 class LegOut(BaseModel):
     item: str
     weight: float
-
-
-class StructureIn(BaseModel):
-    label: str = Field(min_length=1, max_length=80)
-    legs: list[LegIn] = Field(min_length=1, max_length=12)
-
-
-class StructureOut(BaseModel):
-    id: str
-    label: str
-    legs: list[LegOut]
-    product: str | None
-    kind: str
 
 
 class TokenOut(BaseModel):

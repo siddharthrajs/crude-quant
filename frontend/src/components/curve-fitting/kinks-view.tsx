@@ -6,7 +6,7 @@ import { DataGrid, type ColumnDef, type SortState } from "@/components/ui/data-g
 import { Panel, PanelActions, PanelContent, PanelHeader, PanelTitle } from "@/components/ui/panel"
 import { useAuth } from "@/hooks/use-auth"
 import type { CurveLab2Product } from "@/lib/curve-lab-2-api"
-import { getKinks, type KinkFit, type KinkQuery, type KinkStructure, type LiveKink, type PcaBasis, type SmoothMethod } from "@/lib/curve-fitting-api"
+import { getKinks, type KinkFit, type KinkQuery, type KinkStructure, type PcaBasis, type SmoothMethod } from "@/lib/curve-fitting-api"
 import { createRowStore } from "@/lib/row-store"
 import { ChartPanel, Field, Segmented } from "./pca-view"
 
@@ -20,20 +20,19 @@ import { ChartPanel, Field, Segmented } from "./pca-view"
 //   Scanner           ranked by score = the smaller |z|, signed
 //   Detail            the selected structure: value against both fairs, and both residuals as z through the window
 //   Kink map          z of the distance from smooth of every 1M fly, through the window
-// Live: the models stay fitted on settlements; the curve from the Lightstreamer feed (built from 1M spread mids,
-// backend app/curve_fit/live.py) is scored against them every few seconds with each structure's window z-scale. In
-// live mode the scanner, tiles and agreement plot rank on the live verdict; the settlement verdict stays as a column.
 
 const STORAGE_KEY = "crude-quant-curve-fitting-kinks"
 
-const DEFAULTS: KinkQuery = { product: "CO", asof: "", window: 250, factors: 3, first_slot: 1, slots: 12, basis: "changes", method: "whittaker", lam: 10, threshold: 1.5, live: false }
-const POLL_OPTIONS = [5, 10, 30, 60]
-const STALE_AFTER = 120 // s: quotes older than this are flagged
+const DEFAULTS: KinkQuery = { product: "CO", asof: "", window: 250, factors: 3, first_slot: 1, slots: 12, basis: "changes", method: "whittaker", lam: 10, threshold: 1.5 }
 
 function loadQuery(): KinkQuery {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<KinkQuery>) } : DEFAULTS
+    if (!raw) return DEFAULTS
+    // A query saved before settlement-only scoring may still carry a `live` flag: drop it.
+    const { live: _live, ...saved } = JSON.parse(raw) as Partial<KinkQuery> & { live?: unknown }
+    void _live
+    return { ...DEFAULTS, ...saved }
   } catch {
     return DEFAULTS
   }
@@ -54,9 +53,7 @@ const num = (v: number | null | undefined, dp = 3) => (v === null || v === undef
 const pct = (v: number | null | undefined, dp = 1) => (v === null || v === undefined ? "–" : `${(v * 100).toFixed(dp)}%`)
 
 interface Row extends KinkStructure {
-  /** The live scoring when live and every leg has a price, else null. */
-  lv: LiveKink | null
-  /** The verdict ranked on: live in live mode (null when the structure has no live price), else settlement. */
+  /** The settlement verdict the scanner ranks on. */
   act_score: number | null
   act_pz: number | null
   act_sz: number | null
@@ -64,18 +61,8 @@ interface Row extends KinkStructure {
   absscore: number | null
 }
 
-function toRow(s: KinkStructure, data: KinkFit, live: boolean): Row {
-  const lv = live ? (data.live?.structures?.[s.id] ?? null) : null
-  if (!live) return { ...s, lv, act_score: s.score, act_pz: s.pca_z, act_sz: s.smooth_z, act_confirmed: s.confirmed, absscore: Math.abs(s.score) }
-  return {
-    ...s,
-    lv,
-    act_score: lv?.score ?? null,
-    act_pz: lv?.pca_z ?? null,
-    act_sz: lv?.smooth_z ?? null,
-    act_confirmed: lv?.confirmed ?? false,
-    absscore: lv ? Math.abs(lv.score) : null,
-  }
+function toRow(s: KinkStructure): Row {
+  return { ...s, act_score: s.score, act_pz: s.pca_z, act_sz: s.smooth_z, act_confirmed: s.confirmed, absscore: Math.abs(s.score) }
 }
 
 function zCell(z: number | null, threshold: number, what: string) {
@@ -87,32 +74,7 @@ function zCell(z: number | null, threshold: number, what: string) {
   )
 }
 
-function columns(threshold: number, live: boolean): ColumnDef<Row>[] {
-  const liveCols: ColumnDef<Row>[] = live
-    ? [
-        {
-          key: "settle",
-          header: "Settle score",
-          width: 76,
-          numeric: true,
-          sortable: true,
-          flash: false,
-          accessor: (r) => r.score,
-          cell: ({ row }) => (row.score === 0 ? <span className="text-muted-foreground">0</span> : zCell(row.score, threshold, "both models at settlement")),
-        },
-        {
-          key: "move",
-          header: "Move σ",
-          width: 62,
-          numeric: true,
-          sortable: true,
-          flash: "fill",
-          accessor: (r) => r.lv?.move_sd ?? null,
-          cell: ({ row }) => <span title="Move since the last settlement, in the structure's PCA residual sd">{num(row.lv?.move_sd, 2)}</span>,
-        },
-        { key: "lval", header: "Live", width: 62, numeric: true, sortable: true, flash: "fill", accessor: (r) => r.lv?.value ?? null, format: (v) => num(v as number | null) },
-      ]
-    : []
+function columns(threshold: number): ColumnDef<Row>[] {
   return [
     { key: "gd", header: "Structure", width: 112, frozen: "left", sortable: true, flash: false, accessor: (r) => r.gd, cell: ({ row }) => <span className="font-semibold">{row.gd}</span> },
     { key: "rd", header: "Contracts", width: 136, sortable: true, flash: false, accessor: (r) => r.rd },
@@ -130,7 +92,6 @@ function columns(threshold: number, live: boolean): ColumnDef<Row>[] {
     { key: "absscore", header: "|Score|", width: 58, numeric: true, sortable: true, flash: false, accessor: (r) => r.absscore, format: (v) => num(v as number | null, 2) },
     { key: "pz", header: "PCA z", width: 58, numeric: true, sortable: true, flash: false, accessor: (r) => r.act_pz, cell: ({ row }) => zCell(row.act_pz, threshold, "PCA fair") },
     { key: "sz", header: "Smooth z", width: 66, numeric: true, sortable: true, flash: false, accessor: (r) => r.act_sz, cell: ({ row }) => zCell(row.act_sz, threshold, "smooth fair") },
-    ...liveCols,
     {
       key: "flag",
       header: "Flag",
@@ -190,9 +151,6 @@ export function KinksView() {
   const [sort, setSort] = useState<SortState>({ key: "absscore", dir: "desc" })
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [store] = useState(() => createRowStore<Row>({ getRowId: (r) => r.id }))
-  const [pollSec, setPollSec] = useState(10)
-  const [pollTick, setPollTick] = useState(0)
-  const [lastPoll, setLastPoll] = useState<number | null>(null)
 
   const set = <K extends keyof KinkQuery>(key: K, v: KinkQuery[K]) =>
     setQuery((q) => {
@@ -205,17 +163,7 @@ export function KinksView() {
       return next
     })
 
-  const isLive = Boolean(query.live)
   const key = JSON.stringify(query)
-
-  // Live polling: the settlement fit is cached server-side, so each poll is the feed snapshot plus a projection.
-  useEffect(() => {
-    if (!isLive) return
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") setPollTick((n) => n + 1)
-    }, pollSec * 1000)
-    return () => window.clearInterval(id)
-  }, [isLive, pollSec])
 
   useEffect(() => {
     if (!token) return
@@ -223,32 +171,27 @@ export function KinksView() {
     const q = JSON.parse(key) as KinkQuery
     getKinks(token, q, ctl.signal)
       .then((data) => {
-        const fresh = res.key !== key
         setRes({ key, data, error: null })
-        setLastPoll(Date.now())
-        if (fresh) store.clear()
-        store.applyDeltas({ upsert: data.structures.map((s) => toRow(s, data, Boolean(q.live))) })
+        store.clear()
+        store.applyDeltas({ upsert: data.structures.map(toRow) })
         setSelectedId((cur) => (cur && data.structures.some((s) => s.id === cur) ? cur : null))
       })
       .catch((e: unknown) => {
         if (!ctl.signal.aborted) setRes((r) => ({ key, data: r.data, error: e instanceof Error ? e.message : "Request failed" }))
       })
     return () => ctl.abort()
-    // res.key is read only to tell a new query from a poll of the same one.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, key, store, pollTick])
+  }, [token, key, store])
 
   const data = res.data
   const loading = Boolean(token) && res.key !== key
   const threshold = data?.threshold ?? query.threshold
-  const live = isLive && res.key === key ? (data?.live ?? null) : null
 
-  const rows = useMemo(() => (data ? data.structures.map((s) => toRow(s, data, isLive && res.key === key)) : []), [data, isLive, res.key, key])
+  const rows = useMemo(() => (data ? data.structures.map(toRow) : []), [data])
   const filter = useMemo(() => {
     const fam = FAMILIES.find((f) => f.id === family)!
     return (r: Row) => fam.match(r.strategy) && (show === "all" || (r.act_confirmed && (show === "confirmed" || !r.structural)))
   }, [family, show])
-  const cols = useMemo(() => columns(threshold, isLive), [threshold, isLive])
+  const cols = useMemo(() => columns(threshold), [threshold])
 
   const selected = useMemo(() => {
     const hit = selectedId ? rows.find((s) => s.id === selectedId) : undefined
@@ -279,21 +222,17 @@ export function KinksView() {
   }, [rows, family])
 
   // As-of 1-month spread curve vs its smooth and PCA fits.
-  const spreadRefs = live?.tenors ?? data?.refs
+  const spreadRefs = data?.refs
   const spreadLabels = useMemo(() => (spreadRefs ? spreadRefs.slice(0, -1).map((r, j) => `${r}/${spreadRefs[j + 1]}`) : []), [spreadRefs])
   const buildSpreadCurve = useCallback(
     (t: Theme) => {
       if (!data) return { data: [] }
-      const lc = live?.spread_curve
-      const { actual, smooth, pca } = lc ?? data.spread_curve
+      const { actual, smooth, pca } = data.spread_curve
       const d = actual.map((v, j) => (v === null ? null : v - smooth[j]))
       return {
         data: [
           { type: "bar", name: "Actual − smooth (rhs)", x: spreadLabels, y: d, yaxis: "y2", marker: { color: d.map((r) => t.c((r ?? 0) > 0 ? "var(--down)" : "var(--up)", 0.55)) }, hovertemplate: "%{y:.3f}" },
-          ...(lc
-            ? [{ type: "scatter", mode: "lines", name: "Last settle", x: spreadLabels, y: data.spread_curve.actual, line: { color: t.c("var(--muted-foreground)", 0.7), width: 1, dash: "dot" }, hovertemplate: "%{y:.3f}" }]
-            : []),
-          { type: "scatter", mode: "lines+markers", name: lc ? "1M spread · live" : "1M spread", x: spreadLabels, y: actual, connectgaps: false, line: { color: t.c("var(--foreground)"), width: 2 }, marker: { size: 4 }, hovertemplate: "%{y:.3f}" },
+          { type: "scatter", mode: "lines+markers", name: "1M spread", x: spreadLabels, y: actual, connectgaps: false, line: { color: t.c("var(--foreground)"), width: 2 }, marker: { size: 4 }, hovertemplate: "%{y:.3f}" },
           { type: "scatter", mode: "lines", name: data.method === "whittaker" ? `Smooth (λ ${data.lam})` : "Nelson–Siegel", x: spreadLabels, y: smooth, line: { color: t.c("var(--chart-3)"), width: 1.75 }, hovertemplate: "%{y:.3f}" },
           { type: "scatter", mode: "lines", name: "PCA fit", x: spreadLabels, y: pca, line: { color: t.c("var(--chart-2)"), width: 1.25, dash: "dash" }, hovertemplate: "%{y:.3f}" },
         ] as Data[],
@@ -304,7 +243,7 @@ export function KinksView() {
         } as Partial<Layout>,
       }
     },
-    [data, live, spreadLabels],
+    [data, spreadLabels],
   )
 
   // PCA z vs smooth z for the family shown: agreement plot.
@@ -373,23 +312,6 @@ export function KinksView() {
     }
   }, [data, selected])
 
-  // The live point sits at today's date after the window's last settlement.
-  const liveX = useMemo(() => {
-    const d = new Date()
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-  }, [])
-  const lv = selected?.lv ?? null
-  const liveMarker = (t: Theme, name: string, y: number | null, color: string) =>
-    ({
-      type: "scatter",
-      mode: "markers",
-      name,
-      x: [liveX],
-      y: [y],
-      marker: { color: t.c(color), size: 10, symbol: "star", line: { color: t.c("var(--background)"), width: 1 } },
-      hovertemplate: "%{y:.3f}",
-    }) as Data
-
   const buildDetail = useCallback(
     (t: Theme) => {
       if (!data || !series) return { data: [] }
@@ -398,19 +320,11 @@ export function KinksView() {
           { type: "scatter", mode: "lines", name: "Value", x: data.dates, y: series.value, line: { color: t.c("var(--foreground)"), width: 1.75 }, hovertemplate: "%{y:.3f}" },
           { type: "scatter", mode: "lines", name: "PCA fair", x: data.dates, y: series.pcaFair, line: { color: t.c("var(--chart-2)"), width: 1.25, dash: "dash" }, hovertemplate: "%{y:.3f}" },
           { type: "scatter", mode: "lines", name: "Smooth fair", x: data.dates, y: series.smoothFair, line: { color: t.c("var(--chart-3)"), width: 1.25 }, hovertemplate: "%{y:.3f}" },
-          ...(lv
-            ? [
-                liveMarker(t, "Live", lv.value, "var(--foreground)"),
-                liveMarker(t, "Live PCA fair", lv.pca_fair, "var(--chart-2)"),
-                liveMarker(t, "Live smooth fair", lv.smooth_fair, "var(--chart-3)"),
-              ]
-            : []),
         ] as Data[],
         layout: { xaxis: { type: "date", hoverformat: "%a %d %b %Y" } } as Partial<Layout>,
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, series, lv],
+    [data, series],
   )
 
   const buildZ = useCallback(
@@ -422,13 +336,11 @@ export function KinksView() {
         data: [
           { type: "scatter", mode: "lines", name: "PCA z", x: data.dates, y: series.zPca, line: { color: t.c("var(--chart-2)"), width: 1.5 }, hovertemplate: "%{y:.2f}" },
           { type: "scatter", mode: "lines", name: "Smooth z", x: data.dates, y: series.zSmooth, line: { color: t.c("var(--chart-3)"), width: 1.5 }, hovertemplate: "%{y:.2f}" },
-          ...(lv ? [liveMarker(t, "Live PCA z", lv.pca_z, "var(--chart-2)"), liveMarker(t, "Live smooth z", lv.smooth_z, "var(--chart-3)")] : []),
         ] as Data[],
         layout: { shapes: [line(th), line(-th)], xaxis: { type: "date", hoverformat: "%a %d %b %Y" }, yaxis: { zeroline: true } } as Partial<Layout>,
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, series, lv],
+    [data, series],
   )
 
   // Kink map: z of every 1M fly's distance from the smooth curve, through the window.
@@ -472,38 +384,8 @@ export function KinksView() {
       {/* Controls */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Segmented label="Product" value={query.product} options={products.map((p) => ({ id: p.root as CurveLab2Product, label: p.label }))} onChange={(v) => set("product", v)} />
-        <Field label="Prices">
-          <Segmented
-            label="Prices"
-            value={isLive ? "live" : "settle"}
-            options={[
-              { id: "settle", label: "Settle", hint: "Score the last settlement in the window" },
-              { id: "live", label: "Live", hint: "Score the live Lightstreamer curve against the settlement-fitted models" },
-            ]}
-            onChange={(v) =>
-              setQuery((q) => {
-                const next = { ...q, live: v === "live", asof: v === "live" ? "" : q.asof }
-                try {
-                  localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-                } catch {
-                  /* storage unavailable */
-                }
-                return next
-              })
-            }
-          />
-          {isLive && (
-            <select className={fieldClass} value={pollSec} onChange={(e) => setPollSec(Number(e.target.value))} title="Refresh interval">
-              {POLL_OPTIONS.map((p) => (
-                <option key={p} value={p}>
-                  every {p}s
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
         <Field label="As of">
-          <input type="date" className={fieldClass} value={query.asof ?? ""} max={lastDay} disabled={isLive} title={isLive ? "Live scores against the latest window" : undefined} onChange={(e) => set("asof", e.target.value)} />
+          <input type="date" className={fieldClass} value={query.asof ?? ""} max={lastDay} onChange={(e) => set("asof", e.target.value)} />
           {query.asof && (
             <button type="button" className="text-[11px] underline-offset-2 hover:underline" onClick={() => set("asof", "")}>
               latest
@@ -575,36 +457,12 @@ export function KinksView() {
         </span>
       </div>
       {res.error && res.key === key && <div className="rounded-md border border-panel-error px-3 py-2 text-xs text-destructive">{res.error}</div>}
-      {isLive && live && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-border bg-card px-3 py-1.5 text-xs">
-          <span className="flex items-center gap-1.5 font-semibold">
-            <span className={`inline-block size-2 rounded-full ${live.error ? "bg-destructive" : (live.quote_age ?? Infinity) > STALE_AFTER ? "bg-amber-500" : "bg-emerald-500"}`} />
-            LIVE
-          </span>
-          {live.error ? (
-            <span className="text-destructive">{live.error}</span>
-          ) : (
-            <>
-              <span className="text-muted-foreground">
-                {live.coverage}/{live.tenors.length} slots priced ({live.tenors.filter((_, j) => live.source?.[j]).join(" ") || "none"})
-              </span>
-              <span className={(live.quote_age ?? Infinity) > STALE_AFTER ? "text-amber-600" : "text-muted-foreground"}>
-                newest quote {live.quote_age == null ? "–" : live.quote_age < 90 ? `${Math.round(live.quote_age)}s` : `${Math.round(live.quote_age / 60)}m`} ago
-                {(live.quote_age ?? 0) > STALE_AFTER ? " · stale (market closed?)" : ""}
-              </span>
-              <span className="text-muted-foreground">{Object.keys(live.structures ?? {}).length} structures scored live</span>
-              {live.rolled && <span className="text-amber-600">slots rolled since the last settlement · Move σ off</span>}
-            </>
-          )}
-          <span className="ml-auto text-muted-foreground">{lastPoll ? `refreshed ${new Date(lastPoll).toLocaleTimeString()}` : ""}</span>
-        </div>
-      )}
 
       {data && (
         <>
           <div className="flex flex-wrap gap-2">
             {[
-              [isLive ? "Live kinks" : "Confirmed kinks", String(counts.confirmed), `of ${counts.total} ${FAMILIES.find((f) => f.id === family)!.label.toLowerCase()}${isLive ? " priced live" : ""}`],
+              ["Confirmed kinks", String(counts.confirmed), `of ${counts.total} ${FAMILIES.find((f) => f.id === family)!.label.toLowerCase()}`],
               ["Rich", String(counts.rich), "tradeable, both z > +thr"],
               ["Cheap", String(counts.cheap), "tradeable, both z < −thr"],
               ["Structural", String(counts.structural), "persistence ≥ 1: usual kinks"],
@@ -619,8 +477,8 @@ export function KinksView() {
           </div>
 
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-            <ChartPanel title={`1M spread curve vs smooth and PCA fits · ${live?.spread_curve ? "live" : data.asof}`} height={270} build={buildSpreadCurve} revision={`${rev}|${isLive}`} />
-            <ChartPanel title={`Agreement${isLive ? " (live)" : ""} · PCA z vs smooth z · shaded = confirmed (both |z| ≥ ${data.threshold}, same sign)`} height={270} build={buildAgreement} revision={`${rev}|${family}|${data.threshold}|${isLive}`} />
+            <ChartPanel title={`1M spread curve vs smooth and PCA fits · ${data.asof}`} height={270} build={buildSpreadCurve} revision={rev} />
+            <ChartPanel title={`Agreement · PCA z vs smooth z · shaded = confirmed (both |z| ≥ ${data.threshold}, same sign)`} height={270} build={buildAgreement} revision={`${rev}|${family}|${data.threshold}`} />
           </div>
 
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-5">
@@ -668,10 +526,9 @@ export function KinksView() {
                     <span className="text-muted-foreground">{selected.rd}</span>
                     {selected.act_confirmed && !selected.structural && (
                       <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                        {isLive ? "LIVE " : ""}KINK {(selected.act_score ?? 0) > 0 ? "RICH" : "CHEAP"}
+                        KINK {(selected.act_score ?? 0) > 0 ? "RICH" : "CHEAP"}
                       </span>
                     )}
-                    {isLive && !lv && <span className="text-[10px] text-muted-foreground">no live price on every leg</span>}
                     {selected.structural && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">STRUCTURAL</span>}
                     <span className="ml-auto text-muted-foreground" title="Leg weights neutral to PC1 … PC(legs − 1), first leg fixed">
                       PCA-neutral {selected.hedge ? selected.hedge.map((w) => num(w, 2)).join(" : ") : "–"}
@@ -679,9 +536,9 @@ export function KinksView() {
                   </div>
                   <div className="grid grid-cols-4 gap-2 text-xs">
                     {[
-                      [isLive ? "PCA z live" : "PCA z", num(selected.act_pz, 2)],
-                      [isLive ? "Smooth z live" : "Smooth z", num(selected.act_sz, 2)],
-                      ["Dist / usual", `${num(lv ? lv.dist : selected.dist)} / ${num(selected.dist_mean)}`],
+                      ["PCA z", num(selected.act_pz, 2)],
+                      ["Smooth z", num(selected.act_sz, 2)],
+                      ["Dist / usual", `${num(selected.dist)} / ${num(selected.dist_mean)}`],
                       ["Half-life", `${num(selected.pca_half_life, 1)} / ${num(selected.smooth_half_life, 1)} d`],
                     ].map(([k, v]) => (
                       <div key={k} className="rounded-md border border-border bg-card px-2 py-1">
@@ -690,8 +547,8 @@ export function KinksView() {
                       </div>
                     ))}
                   </div>
-                  <ChartPanel title={`${selected.gd}: value vs PCA fair and smooth fair${lv ? " · ★ live" : ""}`} height={190} build={buildDetail} revision={`${rev}|${selected.id}|${isLive}`} />
-                  <ChartPanel title={`${selected.gd}: both residuals as z · ±${data.threshold} dashed${lv ? " · ★ live" : ""}`} height={190} build={buildZ} revision={`${rev}|${selected.id}|${data.threshold}|${isLive}`} />
+                  <ChartPanel title={`${selected.gd}: value vs PCA fair and smooth fair`} height={190} build={buildDetail} revision={`${rev}|${selected.id}`} />
+                  <ChartPanel title={`${selected.gd}: both residuals as z · ±${data.threshold} dashed`} height={190} build={buildZ} revision={`${rev}|${selected.id}|${data.threshold}`} />
                 </>
               ) : (
                 <div className="rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">Pick a structure in the scanner.</div>
@@ -705,9 +562,7 @@ export function KinksView() {
             Two independent fair values. PCA: each day's curve projected onto the first {data.factors} factors of the {data.basis === "changes" ? "daily-change" : "level"} covariance; its residual has zero
             mean over the window. Smooth: {data.method === "whittaker" ? `a penalised fit (λ ${data.lam}, 2nd-difference penalty) of each day's 1-month spread curve, rebuilt into levels` : "a Nelson–Siegel fit of each day's levels against months out"}; the distance of a
             structure from it is compared with its own window mean (smooth z), so a kink that is always there does not read as a signal. Persistence = |mean distance| / sd: ≥ 1 is
-            structural (Dec contracts, strip boundaries) — do not fade it on z alone. Models are fitted on settlements (in-sample z over the window). Live: the feed curve is built from
-            1-month spread mids (best of direct and implied) anchored on the first priced outright, projected onto the PCA factors using the priced slots, smoothed with unpriced spreads
-            weighted out, and scored with each structure's window z-scale. Structures need a live price on every leg.
+            structural (Dec contracts, strip boundaries) — do not fade it on z alone. Models are fitted on settlements (in-sample z over the window).
           </p>
         </>
       )}

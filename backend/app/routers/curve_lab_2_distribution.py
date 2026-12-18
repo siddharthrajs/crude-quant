@@ -5,7 +5,7 @@
   POST /api/curve-lab-2/distribution/curve   a strategy's forward curve over a set of days: per point, the mean,
                                              median, min and max across those days
 
-Strategies are written as QH codes, generic (GD) or running (RD):
+Strategies are written as contract codes, generic (GD) or running (RD):
   GD  CL1, CL1-2, CL1-2-3, CL1-2-3-4    legs by generic slot (c1 = first contract expiring on or after the day,
                                         as in curve_lab_2.py); CL1-CL2 is accepted too
   RD  CLZ26, CLZ26-F27, CLZ26-F27-G27   legs by contract; CLZ26-CLF27 is accepted too
@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_current_user
 from app.db.base import get_db
 from app.db.models import User
-from app.qh.products import PRODUCTS
+from app.market.products import PRODUCTS
 from app.routers.curve_lab_2 import MAX_DAYS, MAX_DEPTH
 
 router = APIRouter(prefix="/api/curve-lab-2/distribution", tags=["curve-lab-2"])
@@ -84,7 +84,7 @@ def parse_code(raw: str) -> Code:
     if all(re.fullmatch(_TENOR, p) for p in parts):
         contracts = tuple(root + p for p in parts)
         return Code(f"{root}{'-'.join(parts)}", root, "RD", contracts, WEIGHTS[len(parts)])
-    raise HTTPException(422, f"{raw!r}: not a QH code; generic like {root}1-2, running like {root}Z26-F27")
+    raise HTTPException(422, f"{raw!r}: not a contract code; generic like {root}1-2, running like {root}Z26-F27")
 
 
 @dataclass(frozen=True)

@@ -1,13 +1,13 @@
-"""WebSocket fan-out: broadcasts batches of ticks to every connected client."""
+"""WebSocket fan-out: ConnectionManager broadcasts a JSON payload to every connected client (used by /ws/news and
+/ws/fnd)."""
 
 import asyncio
 import json
 import logging
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import WebSocket
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
 
 
 class ConnectionManager:
@@ -47,19 +47,3 @@ class ConnectionManager:
             async with self._lock:
                 for websocket in dead:
                     self._connections.discard(websocket)
-
-
-manager = ConnectionManager()
-
-
-@router.websocket("/ws/ticks")
-async def ticks_ws(websocket: WebSocket) -> None:
-    await manager.connect(websocket)
-    try:
-        while True:
-            # Clients don't send anything meaningful; this just detects disconnects.
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        pass
-    finally:
-        await manager.disconnect(websocket)

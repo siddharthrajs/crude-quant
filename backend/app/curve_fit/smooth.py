@@ -90,39 +90,6 @@ def smooth(X: np.ndarray, method: Method, lam: float, first_slot: int) -> np.nda
     return whittaker(X, lam) if method == "whittaker" else nelson_siegel(X, first_slot)
 
 
-def smooth_partial(x: np.ndarray, method: Method, lam: float, first_slot: int) -> np.ndarray | None:
-    """Smooth levels for one curve `x` with NaN where a slot has no price (a live curve). Whittaker weights the missing
-    1-month spreads to zero (f = (W + lam D^T D)^-1 W s); Nelson-Siegel fits on the slots that are there. The level
-    shift makes the residuals average zero over the slots that are there. None with too few slots."""
-    ok = np.isfinite(x)
-    N = len(x)
-    if ok.sum() < 4:
-        return None
-    if method == "whittaker":
-        s = x[:-1] - x[1:]
-        w = np.isfinite(s).astype(float)
-        if w.sum() < 3:
-            return None
-        n = N - 1
-        D = _diff_matrix(n, min(2, n - 1))
-        fs = np.linalg.solve(np.diag(w) + lam * D.T @ D, w * np.nan_to_num(s))
-        xs = np.concatenate([[0.0], -np.cumsum(fs)])
-    else:
-        m = np.arange(first_slot, first_slot + N, dtype=float)
-        best, best_sse = None, np.inf
-        for tau in NS_TAUS:
-            u = m / tau
-            l1 = (1 - np.exp(-u)) / u
-            A = np.column_stack([np.ones(N), l1, l1 - np.exp(-u)])
-            b, *_ = np.linalg.lstsq(A[ok], x[ok], rcond=None)
-            f = A @ b
-            sse = float(np.sum((x[ok] - f[ok]) ** 2))
-            if sse < best_sse:
-                best, best_sse = f, sse
-        xs = best
-    return xs + float(np.mean(x[ok] - xs[ok]))
-
-
 def evaluate(w: np.ndarray, X: np.ndarray, Xs: np.ndarray) -> dict:
     """Distance from the smooth curve today, its window mean / sd, z against that and the persistence (module doc)."""
     from app.curve_fit.pca import half_life

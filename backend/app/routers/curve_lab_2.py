@@ -1,11 +1,11 @@
-"""Curve Lab 2: one strategy's forward curve on every day of a date range, built from the outrights in the QH tables.
+"""Curve Lab 2: one strategy's forward curve on every day of a date range, built from the outrights in Postgres.
 
   GET /api/curve-lab-2/meta     products and the settlement date range each one has
   GET /api/curve-lab-2/curves   the strategy at every position along the curve, on each settlement day in the range
 
 A strategy is a weight pattern over adjacent contracts (spread 1:-1, fly 1:-2:1, ...). Point k of a day's curve
 applies it from generic slot c(k): c1 is the first contract whose expiry is on or after the day (as in
-app/qh/curve.py), so on 2026-10-27 the WTI spread curve is c1-c2, c2-c3, ... = Z26-F27, F27-G27, ...
+app/market/curve.py), so on 2026-10-27 the WTI spread curve is c1-c2, c2-c3, ... = Z26-F27, F27-G27, ...
 
 Two values per point, both the weighted sum of the legs on that day:
   settle  official settlements (qh_settlements), or with price=close the session's last trade (qh_daily_bars.close),
@@ -15,19 +15,17 @@ Two values per point, both the weighted sum of the legs on that day:
 With legs=spread the same strategy is built synthetically from adjacent calendar spreads S(j) = c(j) - c(j+1)
 instead of outrights: its weights over the spreads are the running sums of its outright weights (fly 1:-2:1 is
 S1 - S2, DFly S1 - 2*S2 + S3, 1:2 DFly S1 - 3*S2 + 2*S3; a spread is S1 itself). The spreads' closes and opens are
-the spread instruments' own trades (QH daily bars of CLZ26-F27, ..., fetched live and kept for SPREAD_TTL); QH has no
-spread settlements, so with price=settle a spread is its legs' settlement difference (the exchange settles it that
+the spread instruments' own trades (their rows in qh_daily_bars: CLZ26-F27, ..., null where none are stored); there
+are no spread settlements, so with price=settle a spread is its legs' settlement difference (the exchange settles it that
 way). An outright has no spread form and is always built from outrights; the response's `legs` says which was used.
 
 The days are those with at least one settlement for the product. The whole range comes back in one response so
 the frontend can scrub through it without further requests.
 """
 
-import asyncio
-import time
 from bisect import bisect_left
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date
 from itertools import accumulate
 from typing import Literal
 
@@ -38,8 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_current_user
 from app.db.base import get_db
 from app.db.models import User
-from app.qh.client import QhError, client
-from app.qh.products import PRODUCTS
+from app.market.products import PRODUCTS
 
 router = APIRouter(prefix="/api/curve-lab-2", tags=["curve-lab-2"])
 
@@ -76,12 +73,6 @@ StrategyId = Literal["outright", "spread", "fly", "dfly", "dfly12", "spread3", "
 Price = Literal["settle", "close"]
 Legs = Literal["outright", "spread"]
 
-# Spread daily bars from QH: product -> (fetched at, codes asked for, start, end, {(code, day): (open, close)}).
-SPREAD_TTL = 15 * 60
-OHLC_BATCH = 50
-_spread_bars: dict[str, tuple[float, frozenset[str], date, date, dict[tuple[str, date], tuple[float | None, float | None]]]] = {}
-
-
 def _spread_weights(weights: tuple[int, ...]) -> tuple[int, ...]:
     """A strategy's weights over adjacent spreads: the running sums of its outright weights, dropping the last (0)."""
     return tuple(accumulate(weights))[:-1]
@@ -91,25 +82,16 @@ def _num(v: object) -> float | None:
     return None if v is None else float(v)
 
 
-async def _spread_quotes(product: str, codes: set[str], start: date, end: date) -> dict[tuple[str, date], tuple[float | None, float | None]]:
-    """(open, close) of each spread code on each trade date in [start, end], from QH's daily bars."""
-    hit = _spread_bars.get(product)
-    if hit and time.monotonic() - hit[0] < SPREAD_TTL and codes <= hit[1] and hit[2] <= start and end <= hit[3]:
-        return hit[4]
-    since = int(datetime.combine(start, datetime.min.time(), timezone.utc).timestamp())
-    until = int(datetime.combine(end + timedelta(days=1), datetime.min.time(), timezone.utc).timestamp())
-    ordered = sorted(codes)
-    out: dict[tuple[str, date], tuple[float | None, float | None]] = {}
-    try:
-        for i in range(0, len(ordered), OHLC_BATCH):
-            bars = await asyncio.to_thread(client.ohlc, ordered[i : i + OHLC_BATCH], "1D", start=since, end=until)
-            for b in bars:
-                d = datetime.fromtimestamp(b["time"] / 1000, timezone.utc).date()  # 1D bars are stamped with their trade date
-                out[(b["product"], d)] = (_num(b.get("open")), _num(b.get("close")))
-    except QhError as e:
-        raise HTTPException(status_code=502, detail=f"Spread prices from QH: {e}") from e
-    _spread_bars[product] = (time.monotonic(), frozenset(codes), start, end, out)
-    return out
+async def _spread_quotes(db: AsyncSession, codes: set[str], start: date, end: date) -> dict[tuple[str, date], tuple[float | None, float | None]]:
+    """(open, close) of each spread code on each trade date in [start, end], from the spread's own rows in
+    qh_daily_bars. Empty for spreads the loader does not store."""
+    rows = (
+        await db.execute(
+            text("SELECT code, trade_date, open, close FROM qh_daily_bars WHERE code = ANY(:c) AND trade_date BETWEEN :a AND :b"),
+            {"c": sorted(codes), "a": start, "b": end},
+        )
+    ).all()
+    return {(r.code, r.trade_date): (_num(r.open), _num(r.close)) for r in rows}
 
 
 def _weighted(values: list[float | None], weights: tuple[int, ...]) -> float | None:
@@ -195,7 +177,7 @@ async def curves(
             for f in set(fronts.values())
             for i in range(f, min(f + depth + n_legs - 2, len(codes) - 1))
         }
-        spread_px = await _spread_quotes(product, wanted, days[0], days[-1])
+        spread_px = await _spread_quotes(db, wanted, days[0], days[-1])
 
     out_days = []
     for d in days:

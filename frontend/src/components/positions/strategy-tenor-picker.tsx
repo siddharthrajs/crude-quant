@@ -10,39 +10,32 @@ import { MONTH_CODES } from "@/lib/tenor"
 
 export interface StrategyOption {
   key: string
-  /** "X26 1MF" for a standard tenor+code strategy; the structure's own label for a custom one. */
+  /** "X26 1MF": the tenor, then the strategy code. */
   label: string
   legs: Leg[]
-  tenor: string | null
+  tenor: string
   code: string
-  isCustom: boolean
 }
-
-/** Select values for custom structures carry this prefix so they can't collide with a standard code. */
-export const CUSTOM_STRATEGY_PREFIX = "custom:"
 
 const STANDARD_LABELS = new Map(STRATEGY_GROUPS.flatMap((g) => g.codes.map((c) => [c.code, c.label] as const)))
 
 export interface StrategySelectProps {
   id?: string
-  /** A standard strategy code, `custom:<id>`, or null when nothing is picked. */
+  /** A standard strategy code, or null when nothing is picked. */
   value: string | null
   onChange: (value: string) => void
-  /** Standard codes that resolve at one or more live tenors; the rest are shown disabled. */
+  /** Codes that can be picked; the rest are shown disabled. */
   availableCodes: ReadonlySet<string>
-  customStructures: { id: string; label: string }[]
   disabled?: boolean
 }
 
-/** Strategy type picked by mouse: standard codes grouped by kind, then the user's custom structures. */
-export function StrategySelect({ id, value, onChange, availableCodes, customStructures, disabled }: StrategySelectProps) {
-  const customLabels = useMemo(() => new Map(customStructures.map((s) => [`${CUSTOM_STRATEGY_PREFIX}${s.id}`, s.label])), [customStructures])
-
+/** Strategy type picked by mouse: standard codes grouped by kind. */
+export function StrategySelect({ id, value, onChange, availableCodes, disabled }: StrategySelectProps) {
   return (
     <Select value={value} onValueChange={(v) => v && onChange(v as string)} disabled={disabled}>
       <SelectTrigger id={id} className="w-full">
         <SelectValue>
-          {(v: string | null) => (v ? (STANDARD_LABELS.get(v) ?? customLabels.get(v) ?? v) : disabled ? "Pick a product first" : "Select a strategy")}
+          {(v: string | null) => (v ? (STANDARD_LABELS.get(v) ?? v) : disabled ? "Pick a product first" : "Select a strategy")}
         </SelectValue>
       </SelectTrigger>
       <SelectContent className="max-h-80">
@@ -57,17 +50,6 @@ export function StrategySelect({ id, value, onChange, availableCodes, customStru
             ))}
           </SelectGroup>
         ))}
-        {customStructures.length > 0 && (
-          <SelectGroup>
-            <SelectSeparator />
-            <SelectLabel>Custom</SelectLabel>
-            {customStructures.map((s) => (
-              <SelectItem key={s.id} value={`${CUSTOM_STRATEGY_PREFIX}${s.id}`}>
-                {s.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        )}
       </SelectContent>
     </Select>
   )

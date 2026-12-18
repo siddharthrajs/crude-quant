@@ -37,7 +37,7 @@ import { fieldClass, useMeta } from "./shared"
 // shifting. The win is cut into sections (pre-roll, roll, expiry, post-roll, ...) the backend derives from the
 // open-interest hand-over. Charts: the selected roll, the typical roll over history, outrights and open interest of
 // N / N+1 / N+2, a section scorecard, a carry-over scatter (does a section's move continue after expiry?) and, for
-// CL and Brent, the aggressor order flow from time and sales (roll-flow-section.tsx).
+// CL and Brent, the aggressor order flow from the daily bars (roll-flow-section.tsx).
 // Backend: app/routers/curve_lab_2_roll.py; statistics: lib/roll-transition.ts.
 
 const STORAGE_KEY = "crude-quant-curve-lab-2-roll"

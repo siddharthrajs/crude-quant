@@ -8,12 +8,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/hooks/use-auth"
-import { formatSignedUsd } from "@/lib/format"
-import { markOf, positionPnl, rowLabel, signedSize, tenorHeader } from "@/lib/positions-grid"
+import { rowLabel, signedSize, tenorHeader } from "@/lib/positions-grid"
 import { createPosition, deletePosition, type BookMode, type Position, type Side } from "@/lib/positions-api"
-import type { RowStore } from "@/lib/row-store"
 import { strategyLabel, type Leg } from "@/lib/strategy-resolver"
-import type { Tick } from "@/lib/ticks"
 
 export interface GridCell {
   product: string
@@ -26,7 +23,6 @@ export interface GridCell {
 
 export interface CellTradeDialogProps {
   cell: GridCell | null
-  tickStore: RowStore<Tick>
   mode: BookMode
   onOpenChange: (open: boolean) => void
   onTraded: () => void
@@ -34,27 +30,14 @@ export interface CellTradeDialogProps {
   onClose: (position: Position) => void
 }
 
-/** Live mark of `legs`, refreshed four times a second while the dialog is open. */
-function useMark(legs: Leg[] | null, tickStore: RowStore<Tick>): number | null {
-  const [mark, setMark] = useState<number | null>(null)
-  useEffect(() => {
-    if (!legs) return
-    const update = () => setMark(markOf(legs, tickStore))
-    update()
-    const id = setInterval(update, 250)
-    return () => clearInterval(id)
-  }, [legs, tickStore])
-  return legs ? mark : null
-}
-
 /** Trade ticket for one grid cell: strategy and tenor come from the cell, the trader only types lots,
  * entry, SL, TP and a note, then hits Buy or Sell. A trade into a cell already holding a position is
  * netted into it server-side (same side adds, opposite side reduces or flips). */
-export function CellTradeDialog({ cell, tickStore, mode, onOpenChange, onTraded, onEdit, onClose }: CellTradeDialogProps) {
+export function CellTradeDialog({ cell, mode, onOpenChange, onTraded, onEdit, onClose }: CellTradeDialogProps) {
   return (
     <Dialog open={cell !== null} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
-        {cell && <CellTradeForm key={`${cell.product}|${cell.code}|${cell.tenor}`} cell={cell} tickStore={tickStore} mode={mode} onOpenChange={onOpenChange} onTraded={onTraded} onEdit={onEdit} onClose={onClose} />}
+        {cell && <CellTradeForm key={`${cell.product}|${cell.code}|${cell.tenor}`} cell={cell} mode={mode} onOpenChange={onOpenChange} onTraded={onTraded} onEdit={onEdit} onClose={onClose} />}
       </DialogContent>
     </Dialog>
   )
@@ -64,12 +47,10 @@ function fmt(v: number | null, decimals = 2): string {
   return v === null ? "—" : v.toFixed(decimals).replace("-", "−")
 }
 
-function CellTradeForm({ cell, tickStore, mode, onOpenChange, onTraded, onEdit, onClose }: { cell: GridCell } & Omit<CellTradeDialogProps, "cell">) {
+function CellTradeForm({ cell, mode, onOpenChange, onTraded, onEdit, onClose }: { cell: GridCell } & Omit<CellTradeDialogProps, "cell">) {
   const { token } = useAuth()
-  const mark = useMark(cell.legs, tickStore)
   const [lots, setLots] = useState("1")
-  // Prefilled with the live mark the first time one is known; never overwritten after the trader types.
-  const [entry, setEntry] = useState<string | null>(null)
+  const [entryText, setEntry] = useState("")
   const [stopLoss, setStopLoss] = useState("")
   const [takeProfit, setTakeProfit] = useState("")
   const [note, setNote] = useState("")
@@ -85,12 +66,10 @@ function CellTradeForm({ cell, tickStore, mode, onOpenChange, onTraded, onEdit, 
     return () => clearTimeout(id)
   }, [confirmDelete])
 
-  const entryText = entry ?? (mark === null ? "" : mark.toFixed(2))
   const lotsValue = Number(lots)
   const entryValue = Number(entryText)
   const valid = Number.isInteger(lotsValue) && lotsValue > 0 && entryText.trim() !== "" && Number.isFinite(entryValue)
   const position = cell.position
-  const pnl = position ? positionPnl(position, mark) : null
 
   async function submit(side: Side) {
     if (!token || !valid || submitting) return
@@ -154,10 +133,7 @@ function CellTradeForm({ cell, tickStore, mode, onOpenChange, onTraded, onEdit, 
           <span className="rounded-sm bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{cell.productCode}</span>
           {mode === "paper" && <span className="rounded-sm bg-stale-soft px-2 py-0.5 text-[11px] font-medium text-stale">Paper</span>}
         </DialogTitle>
-        <DialogDescription className="flex items-baseline gap-2">
-          <span>Live</span>
-          <span className="text-lg font-semibold text-foreground tabular-nums">{fmt(mark)}</span>
-        </DialogDescription>
+        <DialogDescription>Type the lots and the price you traded at, then Buy or Sell.</DialogDescription>
       </DialogHeader>
 
       {position && (
@@ -172,7 +148,6 @@ function CellTradeForm({ cell, tickStore, mode, onOpenChange, onTraded, onEdit, 
               {position.stop_loss !== null && <> · SL {fmt(position.stop_loss)}</>}
               {position.take_profit !== null && <> · TP {fmt(position.take_profit)}</>}
             </span>
-            <span className={cn("font-semibold", pnl === null ? "text-muted-foreground" : pnl >= 0 ? "text-up" : "text-down")}>{formatSignedUsd(pnl, { decimals: 0 })}</span>
           </div>
           <Button type="button" size="sm" variant="outline" onClick={() => onEdit(position)}>
             Edit
@@ -200,12 +175,7 @@ function CellTradeForm({ cell, tickStore, mode, onOpenChange, onTraded, onEdit, 
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="cell-entry">Entry price</Label>
-          <div className="flex gap-1.5">
-            <EntryPriceInput id="cell-entry" value={entryText} onChange={setEntry} />
-            <Button type="button" variant="outline" size="sm" disabled={mark === null} onClick={() => setEntry(mark === null ? "" : mark.toFixed(2))}>
-              Live
-            </Button>
-          </div>
+          <EntryPriceInput id="cell-entry" value={entryText} onChange={setEntry} />
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="cell-sl">Stop loss</Label>

@@ -33,7 +33,7 @@ from app.routers.curve_lab_2_distribution import MAX_PARTS, Code, LegIn, Strateg
 router = APIRouter(prefix="/api/curve-lab-2/seasonality", tags=["curve-lab-2"])
 
 Price = Literal["settle", "close"]
-# The first delivery year in the QH tables.
+# The first delivery year in the market data tables.
 FIRST_YEAR = 2011
 
 
@@ -92,7 +92,7 @@ async def seasonality(body: SeasonalityIn, db: AsyncSession = Depends(get_db), _
     }
     missing = [c for c in net if c not in contracts]
     if missing:
-        raise HTTPException(404, f"No contract {', '.join(missing)} in the QH tables")
+        raise HTTPException(404, f"No contract {', '.join(missing)} in the market data tables")
     # The first leg to expire ends the strategy and names its year.
     front = min(net, key=lambda c: contracts[c].expiry)
     base_year = 2000 + int(front[-2:])

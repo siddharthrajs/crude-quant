@@ -6,7 +6,7 @@
                                spread / fly / double fly on it scored against the PCA fair value
 
 The panel is the curve in generic slots c(first_slot) .. c(first_slot + slots - 1) on each settlement day, c1 being
-the first contract whose expiry is on or after the day (as in app/qh/curve.py), from qh_settlements. A day is kept
+the first contract whose expiry is on or after the day (as in app/market/curve.py), from qh_settlements. A day is kept
 only when every slot has a settlement. Daily changes are contract-consistent (see app/curve_fit/pca.py), so the
 roll does not enter the covariance.
 
@@ -25,15 +25,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
-from app.curve_fit import live, pca, smooth
+from app.curve_fit import pca, smooth
 from app.db.base import get_db
 from app.db.models import User
-from app.qh.products import PRODUCTS
+from app.market.products import PRODUCTS
 from app.routers.curve_lab_2 import STRATEGIES, Product
 
 router = APIRouter(prefix="/api/curve-fitting", tags=["curve-fitting"])
 
-MAX_SLOT = 36  # slots synced (app/qh/sync.py SETTLE_SLOTS)
+MAX_SLOT = 36  # generic slots whose settlements are loaded into qh_settlements
 
 
 def _r(a: np.ndarray, dp: int = 4) -> list:
@@ -206,7 +206,7 @@ async def pca_fit(
     }
 
 
-# Settlement-side kink fits, reused by live polling: key -> (built at, payload pieces). The fit only changes when a new
+# Settlement-side kink fits: key -> (built at, payload pieces). The fit only changes when a new
 # settlement lands, so a short TTL is plenty.
 KINK_TTL = 10 * 60
 _kink_cache: dict[tuple, tuple[float, dict]] = {}
@@ -238,84 +238,6 @@ def _verdict(zp: float | None, zs: float | None, threshold: float) -> tuple[floa
     return (1 if zp > 0 else -1) * min(abs(zp), abs(zs)), abs(zp) >= threshold and abs(zs) >= threshold
 
 
-async def _slot_tenors_today(db: AsyncSession, product: str, first_slot: int, slots: int) -> list[str]:
-    """Tenors ('G27') of the contracts in the slots today: c1 is the first contract expiring today or later."""
-    rows = (
-        await db.execute(
-            text("SELECT code FROM qh_contracts WHERE product = :p AND expiry >= :d ORDER BY delivery_month"),
-            {"p": product, "d": date.today()},
-        )
-    ).all()
-    codes = [r.code for r in rows][first_slot - 1 : first_slot - 1 + slots]
-    return [c[len(product):] for c in codes]
-
-
-def _live(product: str, tenors: list[str], fit: dict, method, lam: float, first_slot: int, threshold: float) -> dict:
-    """The live curve scored against the settlement-fitted models (app/curve_fit/live.py)."""
-    from app.main import engine  # the app's structure engine holds the feed's last tick per instrument
-
-    n = len(fit["refs"])
-    settled = [c[len(product):] for c in fit["refs"]]
-    if len(tenors) < n:
-        return {"tenors": tenors, "error": "Not enough listed contracts to fill the slots today"}
-    lc = live.curve(product, tenors, engine.last_ticks)
-    x = lc["levels"]
-    have = int(np.isfinite(x).sum())
-    # The slots have rolled since the last settlement (an expiry): the models are in generic slots so scoring still
-    # holds, but a structure's move since the settlement compares different contracts.
-    rolled = tenors != settled
-    base = {
-        "tenors": tenors,
-        "source": lc["source"],
-        "subscribed": lc["subscribed"],
-        "quote_time": lc["quote_time"],
-        "quote_age": None if lc["quote_age"] is None else round(lc["quote_age"], 1),
-        "coverage": have,
-        "rolled": rolled,
-    }
-    if lc["ticks"] == 0:
-        return {**base, "error": "No live ticks for this product: is the Lightstreamer feed running?"}
-    xp = pca.project(x, fit["f"])
-    xs = smooth.smooth_partial(x, method, lam, first_slot)
-    if xp is None or xs is None:
-        return {**base, "error": f"Only {have} of {n} slots have a live price: too few to fit"}
-    nanz = lambda a: np.where(np.isfinite(a), a, 0.0)  # noqa: E731
-    sp = lambda L: L[:-1] - L[1:]  # noqa: E731
-    structs = {}
-    for sid_p, _sid, _name, w, legs, _gd, _rd, ep, es in fit["rows"]:
-        if not all(np.isfinite(x[j]) for j in legs):
-            continue
-        val = float(nanz(x) @ w)
-        rp = val - float(xp @ w)
-        dist = val - float(xs @ w)
-        zp = rp / ep["resid_sd"] if ep["resid_sd"] > 1e-12 else None
-        zs = (dist - es["dist_mean"]) / es["dist_sd"] if es["dist_sd"] > 1e-12 else None
-        score, confirmed = _verdict(zp, zs, threshold)
-        structs[sid_p] = {
-            "value": round(val, 6),
-            "pca_fair": round(float(xp @ w), 6),
-            "smooth_fair": round(float(xs @ w), 6),
-            "pca_z": _round(zp),
-            "smooth_z": _round(zs),
-            "dist": round(dist, 6),
-            "score": round(score, 4),
-            "confirmed": confirmed,
-            # How far the structure has moved since the last settlement, in its own PCA residual sd.
-            "move_sd": _round((val - ep["value"]) / ep["resid_sd"]) if ep["resid_sd"] > 1e-12 and not rolled else None,
-        }
-    return {
-        **base,
-        "error": None,
-        "levels": [None if not np.isfinite(v) else round(float(v), 4) for v in x],
-        "spread_curve": {
-            "actual": [None if not np.isfinite(v) else round(float(v), 4) for v in sp(x)],
-            "smooth": _r(sp(xs)),
-            "pca": _r(sp(xp)),
-        },
-        "structures": structs,
-    }
-
-
 @router.get("/kinks")
 async def kinks(
     product: Product,
@@ -328,7 +250,6 @@ async def kinks(
     method: smooth.Method = "whittaker",
     lam: float = Query(default=10.0, gt=0, le=10000),
     threshold: float = Query(default=1.5, gt=0, le=5),
-    live_prices: bool = Query(default=False, alias="live"),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> dict:
@@ -336,12 +257,7 @@ async def kinks(
 
     A structure is a confirmed kink when both z's are at least `threshold` in size and agree in sign; its score is the
     smaller of the two |z|, signed (+ rich, - cheap). Persistence (|window mean| / sd of the distance from the smooth
-    curve) flags kinks that are usually there — structural, not a dislocation.
-
-    With live=true (latest window only) the response also carries `live`: the curve from the Lightstreamer feed now,
-    scored against the same settlement-fitted models with each structure's window z-scale (app/curve_fit/live.py)."""
-    if live_prices and asof:
-        raise HTTPException(status_code=422, detail="Live prices score against the latest window: clear the as-of date")
+    curve) flags kinks that are usually there — structural, not a dislocation."""
     fit = await _kink_fit(db, product, asof, window, factors, first_slot, slots, basis, method, lam)
     dates, X, f, Xs = fit["dates"], fit["X"], fit["f"], fit["Xs"]
 
@@ -371,11 +287,6 @@ async def kinks(
             "structural": es["persistence"] is not None and es["persistence"] >= 1.0,
         })
 
-    live_out = None
-    if live_prices:
-        tenors = await _slot_tenors_today(db, product, first_slot, slots)
-        live_out = _live(product, tenors, fit, method, lam, first_slot, threshold)
-
     # Last settlement's 1-month spread curve: actual, smooth, and the PCA-fitted one.
     spread = lambda L: L[:-1] - L[1:]  # noqa: E731
     return {
@@ -402,5 +313,4 @@ async def kinks(
             "pca": _r(spread(f.fitted[-1])),
         },
         "structures": structures,
-        "live": live_out,
     }

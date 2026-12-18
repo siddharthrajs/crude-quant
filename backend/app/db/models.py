@@ -244,7 +244,7 @@ class HourlyBar(Base):
 
 
 class QhContract(Base):
-    """A futures contract whose daily bars come from the QH Data API (see app/qh/sync.py), e.g. CLZ26, WTCLCOF27.
+    """A futures contract in the market data tables (loaded by a separate job), e.g. CLZ26, WTCLCOF27.
 
     `expiry` is the contract's last trading day: the date of its final bar once it has expired (expiry_source
     "data"), otherwise the exchange rule ("rule")."""
@@ -259,14 +259,14 @@ class QhContract(Base):
     first_bar: Mapped[date | None] = mapped_column(Date, nullable=True)
     last_bar: Mapped[date | None] = mapped_column(Date, nullable=True)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Trade date the full history was fetched from; a later date than settings.qh_history_start means re-fetch.
+    # Trade date the loader fetched the contract's full history from.
     fetched_from: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class QhDailyBar(Base):
-    """One QH daily bar per contract per trade date. `close` is the session's last trade, not the settlement.
+    """One daily bar per contract per trade date. `close` is the session's last trade, not the settlement.
 
-    Only days the contract traded have a row; buy/sell volume is 0 before mid-2024 (not split by the API then)."""
+    Only days the contract traded have a row; buy/sell volume is 0 before mid-2024 (not split by the source then)."""
 
     __tablename__ = "qh_daily_bars"
 
@@ -282,7 +282,7 @@ class QhDailyBar(Base):
 
 
 class QhSettlement(Base):
-    """Daily settlement per contract from QH /common/dailymarketdata (see app/qh/sync.py): one row for every day the
+    """Daily settlement per contract (loaded by a separate job): one row for every day the
     contract was listed, traded or not. The Strategy Lab prices strategies from these."""
 
     __tablename__ = "qh_settlements"

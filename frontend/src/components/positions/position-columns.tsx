@@ -14,9 +14,12 @@ const averageDecimals = (value: number) =>
 /** Every field the Add Position form collects, spread into `positionsColumns`' own list per its
  * documented "add, drop, or reorder" extension point: stop loss and take profit (which the default
  * tradecn columns don't have a slot for), and whether the row is linked to a shared team-book copy.
- * Drops the generic "Risk" column -- nothing in this domain model has a risk number to show there. */
+ * Drops the mark and P&L columns (nothing marks an open position to market) and the generic "Risk"
+ * column -- nothing in this domain model has a risk number to show there. */
+const DROPPED = new Set(["mark", "dayPnl", "totalPnl", "risk"])
+
 export function positionGridColumns(options: PositionsColumnOptions<PositionGridRow> = {}): ColumnDef<PositionGridRow>[] {
-  const base = positionsColumns<PositionGridRow>(options).filter((c) => c.key !== "risk")
+  const base = positionsColumns<PositionGridRow>(options).filter((c) => !DROPPED.has(c.key))
 
   const averageColumn = base.find((c) => c.key === "average")
   if (averageColumn) averageColumn.format = (v) => (typeof v === "number" ? averageDecimals(v) : NULL_TOKEN)

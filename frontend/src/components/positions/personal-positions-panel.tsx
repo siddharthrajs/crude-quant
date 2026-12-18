@@ -5,19 +5,13 @@ import { EditPositionDialog } from "@/components/positions/edit-position-dialog"
 import { InsightsPanel } from "@/components/positions/insights-panel"
 import { formatPnl, POSITION_GRID_COLUMNS } from "@/components/positions/position-columns"
 import type { PositionGridRow } from "@/components/positions/position-grid-row"
-import { useLivePositions } from "@/components/positions/use-live-positions"
+import { usePositionRows } from "@/components/positions/use-position-rows"
 import { Button } from "@/components/ui/button"
 import { Positions } from "@/components/ui/positions"
-import type { InstrumentRecord, StructureRecord } from "@/lib/api"
 import type { BookMode, JournalEntry, Position } from "@/lib/positions-api"
 import { createRowStore } from "@/lib/row-store"
-import type { RowStore } from "@/lib/row-store"
-import type { Tick } from "@/lib/ticks"
 
 export interface PersonalPositionsPanelProps {
-  tickStore: RowStore<Tick>
-  instruments: InstrumentRecord[]
-  customStructures: StructureRecord[]
   mode?: BookMode
   /** Open personal positions and the journal, fetched once by `PositionsTab` and shared with the grid. */
   positions: Position[]
@@ -27,13 +21,13 @@ export interface PersonalPositionsPanelProps {
   refresh: () => void
 }
 
-export function PersonalPositionsPanel({ tickStore, instruments, customStructures, mode = "live", positions, journal, error, refresh }: PersonalPositionsPanelProps) {
+export function PersonalPositionsPanel({ mode = "live", positions, journal, error, refresh }: PersonalPositionsPanelProps) {
   const [addOpen, setAddOpen] = useState(false)
   const [closing, setClosing] = useState<Position | null>(null)
   const [editing, setEditing] = useState<Position | null>(null)
   const [gridStore] = useState(() => createRowStore<PositionGridRow>({ getRowId: (r) => r.id }))
 
-  useLivePositions(positions, tickStore, gridStore)
+  usePositionRows(positions, gridStore)
 
   return (
     <div className="flex h-full min-h-0 gap-3">
@@ -75,10 +69,10 @@ export function PersonalPositionsPanel({ tickStore, instruments, customStructure
 
       {/* The KPI column takes whatever width the grid column doesn't need. */}
       <div className="min-h-0 min-w-72 flex-1">
-        <InsightsPanel positions={positions} journal={journal} tickStore={tickStore} />
+        <InsightsPanel positions={positions} journal={journal} />
       </div>
 
-      <AddPositionDialog open={addOpen} onOpenChange={setAddOpen} instruments={instruments} customStructures={customStructures} tickStore={tickStore} onCreated={refresh} mode={mode} />
+      <AddPositionDialog open={addOpen} onOpenChange={setAddOpen} positions={positions} onCreated={refresh} mode={mode} />
       <EditPositionDialog
         position={editing}
         mode={mode}
@@ -92,7 +86,6 @@ export function PersonalPositionsPanel({ tickStore, instruments, customStructure
       />
       <ClosePositionDialog
         position={closing}
-        tickStore={tickStore}
         mode={mode}
         onOpenChange={(open) => {
           if (!open) setClosing(null)
