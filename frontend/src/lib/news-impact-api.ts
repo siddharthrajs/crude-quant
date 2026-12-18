@@ -58,13 +58,9 @@ export interface NiNearby {
 export interface NiEventDetail extends Omit<NiEvent, "primary" | "n_headlines"> {
   headlines: NiHeadline[]
   nearby: NiNearby[]
-  /** Per second, t relative to onset; null when the day's trades are not cached. */
-  trace: { t: number[]; px: number[]; vol: number[]; net: number[] } | null
 }
 
 export interface NiStatus {
-  job: { running: boolean; phase: string; detail: string | null; error: string | null; finished_at: string | null }
-  cached_days: Record<NiProduct, number>
   build: { id: number; built_at: string; first_day: string | null; last_day: string | null; days: Record<string, number> } | null
   events: Partial<Record<NiProduct, { total: number; scheduled: number }>>
   lag_window: [number, number]
@@ -114,8 +110,6 @@ const q = (p: Record<string, string | number | undefined | null>) =>
   new URLSearchParams(Object.entries(p).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])).toString()
 
 export const getNiStatus = (token: string, signal?: AbortSignal) => call<NiStatus>(token, "/api/news-impact/status", { signal })
-export const startNiUpdate = (token: string, fetchMissing = true) =>
-  call<NiStatus["job"]>(token, `/api/news-impact/update?${q({ fetch: String(fetchMissing) })}`, { method: "POST" })
 export const getNiEvents = (token: string, product: NiProduct | "all", term: string | null, signal?: AbortSignal) =>
   call<NiEvent[]>(token, `/api/news-impact/events?${q({ product, term })}`, { signal })
 export const getNiEvent = (token: string, id: number, signal?: AbortSignal) => call<NiEventDetail>(token, `/api/news-impact/events/${id}`, { signal })

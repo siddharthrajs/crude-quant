@@ -53,7 +53,7 @@ const COLUMNS: ColumnDef<Row>[] = [
   },
 ]
 
-export function EventsView({ term, onClearTerm, revision }: { term: string | null; onClearTerm: () => void; revision: number }) {
+export function EventsView({ term, onClearTerm }: { term: string | null; onClearTerm: () => void }) {
   const { token } = useAuth()
   const [product, setProduct] = useState<ProductFilter>("all")
   const [minScore, setMinScore] = useState<number>(0)
@@ -73,7 +73,7 @@ export function EventsView({ term, onClearTerm, revision }: { term: string | nul
       })
       .catch((e: unknown) => !(e instanceof DOMException && e.name === "AbortError") && setError(e instanceof Error ? e.message : "Could not load bursts"))
     return () => ac.abort()
-  }, [token, product, term, revision])
+  }, [token, product, term])
 
   const shown = useMemo(
     () => (rows ?? []).filter((r) => r.score >= minScore && (!relevantOnly || (r.primary && (r.primary.kind === "calendar" || r.primary.category !== "irrelevant")))),

@@ -1,5 +1,5 @@
 // Tenor-code arithmetic: a tenor is a futures month letter plus a 2-digit year, e.g. "X26" (Nov 2026).
-// Mirrors the backend's `MONTH_CODE` in `backend/app/lightstreamer/instruments.py` -- keep in sync.
+// Uses the standard futures month codes, the same ones the backend's settlement data is keyed by.
 
 export const MONTH_CODES = "FGHJKMNQUVXZ" // Jan..Dec
 
@@ -30,4 +30,15 @@ export function monthsBetween(a: string, b: string): number | null {
   const abs = toAbsoluteMonth(a)
   const bbs = toAbsoluteMonth(b)
   return abs === null || bbs === null ? null : bbs - abs
+}
+
+/** The tenor of the calendar month `date` falls in, e.g. "Z26" for any day of December 2026. */
+export function tenorOf(date: Date): string {
+  return fromAbsoluteMonth((date.getFullYear() % 100) * 12 + date.getMonth())
+}
+
+/** `count` consecutive tenors starting the month after `from` -- roughly the listed forward months. */
+export function forwardTenors(count: number, from: Date = new Date()): string[] {
+  const first = addMonths(tenorOf(from), 1)
+  return Array.from({ length: count }, (_, k) => addMonths(first, k))
 }

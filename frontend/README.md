@@ -1,8 +1,9 @@
 # frontend
 
 React + Vite dashboard, built on [tradecn](https://tradecn.dev/docs/) (shadcn/ui
-on Base UI). Two tabs: **Curves** (live forward curves off the backend's
-Lightstreamer feed) and **Dashboard** (the original static tradecn demo).
+on Base UI). Every view reads the backend's REST endpoints, which serve data
+from Postgres (settlements, daily bars, positions, news); the only push
+channels are the news squawk (`/ws/news`) and the FND feed (`/ws/fnd`).
 
 ## Setup
 
@@ -15,45 +16,31 @@ By default the app talks to the backend at `http://127.0.0.1:8000`. Override
 with `VITE_API_URL` if the backend runs elsewhere; the WebSocket URL is
 derived from it (`ws://` in place of `http://`).
 
-## Curves tab (`src/components/curves/`)
+## Tabs
 
-A [`Workspace`](https://tradecn.dev/docs/workspace) (tradecn's dockview-based
-panel system) of live charts, backed by one shared WebSocket connection to
-the backend's `/ws/ticks`.
-
-- **Modular by construction** — every chart is a Workspace panel of kind
-  `curve` (a forward curve across tenors — Outrights, 1-Month Spreads, Flies,
-  or Double Flies for a product) or `series` (one instrument or custom
-  structure's price over time). Panels are added, closed, dragged, tabbed,
-  resized, and floated entirely through dockview — nothing bespoke.
-- **Layout persists** per browser via `localStorage`
-  (`curves.workspace.layout`), so a rearranged grid survives a reload.
-- **Add a chart** — the "Find an instrument or curve" bar (⌘K) is a tradecn
-  `CommandPalette`: type to search any live instrument (adds a `series`
-  panel) or run an "Add curve — …" action (adds a `curve` panel) for any
-  product/type combination the feed actually has instruments for — CLBZZ, for
-  instance, offers no Fly or Double-Fly action, because it has none.
-- **New strategy** opens a dialog (`strategy-builder-dialog.tsx`) to build any
-  weighted combination of legs — a spread, a fly, a double fly, or anything
-  else the feed carries — via `InstrumentSearch`. It's `POST`ed to the
-  backend's structure engine and streams live the moment it's created.
-- **Per-panel field picker** — every panel has its own field dropdown (Mid,
-  Bid, Ask, Trade, Settle, VWAP), so "which piece of the feed this chart
-  shows" is a per-chart, not a global, choice.
+- **Home** (`src/components/dashboard/`) — a tradecn
+  [`Workspace`](https://tradecn.dev/docs/workspace) holding the news squawk;
+  its layout persists per browser in `localStorage`.
+- **Curve Lab 2** (`src/components/curve-lab-2/`) — a strategy's forward curve
+  day by day from settlements, roll transitions (with daily-bar order flow for
+  outrights), distributions, correlations and seasonality.
+- **Curve Fitting** (`src/components/curve-fitting/`) — PCA and smooth fits of
+  the settlement curve, and every spread / fly scored against fair value.
+- **Fundamentals**, **News Impact** — read-only views of studies the backend
+  builds.
+- **Positions** / **Paper Trade** (`src/components/positions/`) — the personal
+  and team books and the trade journal. Prices are typed by the trader (entry
+  and exit); open positions are not marked to market.
 
 Data layer:
 
-- `src/lib/api.ts` — REST client for `/api/instruments` and `/api/structures`.
-- `src/lib/ticks.ts` — `useTickStream()`: one reconnecting WebSocket, one
-  `RowStore<Tick>` keyed by feed item (or structure id), shared by every panel.
-- `src/lib/curve-series.ts` — turns the instrument + structure catalogue into
-  the curve definitions (`CurveSeriesDef`) the grid offers.
-- `src/hooks/use-curve-points.ts` — a curve's live points, re-read only when
-  one of its legs' rows actually changes.
-- `src/components/ui/curve-chart.tsx` — the forward-curve chart itself: a
-  uPlot line over tenors (not time), built the same way tradecn's own
-  `price-chart.tsx` is (tokens read off the page, one plot per box-size, fed
-  by `setData`, never remade per tick).
+- `src/lib/api.ts` — the backend's base URLs (`API_URL`, `WS_URL`).
+- `src/lib/*-api.ts` — one REST client per backend router.
+- `src/lib/conventions.ts` — the crude price convention ($/bbl, 0.01 tick).
+- `src/lib/strategy-resolver.ts` — a strategy code + tenor as outright legs.
+- `src/components/ui/curve-chart.tsx` — the forward-curve chart: a uPlot line
+  over tenors (not time), built the same way tradecn's own `price-chart.tsx`
+  is.
 
 ## Theme (`src/App.css`)
 
@@ -74,13 +61,13 @@ rest of the page. Keep it on `<html>` if you touch this again.
 
 ```
 src/
-  App.tsx                     Tab switcher: Curves / Dashboard
+  App.tsx                     Tab switcher
   components/
-    curves/                   The Curves tab (see above)
+    <tab>/                    One folder per tab (see above)
     ui/                       tradecn components (installed via the shadcn CLI)
     quote-panel.tsx           App-specific composition on top of tradecn primitives
-  hooks/                      use-row-store, use-flash, use-curve-points, tradecn's own hooks
-  lib/                        row-store, format, price-series, api, ticks, curve-series
+  hooks/                      use-row-store, use-flash, tradecn's own hooks
+  lib/                        row-store, format, price-series, api, the REST clients
 ```
 
 ## Adding a tradecn component

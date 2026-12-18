@@ -119,17 +119,16 @@ export function DDTab({ active }: { active: boolean }) {
 }
 
 function SyncStatus({ meta }: { meta: DDMeta | null }) {
-  if (!meta) return <span className="text-muted-foreground">Loading QH data status…</span>
+  if (!meta) return <span className="text-muted-foreground">Loading data status…</span>
   return (
     <div className="flex items-center gap-3">
       {meta.products.map((p) => {
-        const s = meta.sync[p.root]
         const last = meta.contracts[p.root].reduce((d, c) => (c.last_bar > d ? c.last_bar : d), "")
         return (
-          <span key={p.root} className="flex items-center gap-1.5" title={s?.error ?? (last ? `Daily bars to ${last}` : "No data yet")}>
-            <i className={`inline-block size-1.5 rounded-full ${s?.state === "error" ? "bg-destructive" : s?.state === "syncing" ? "bg-amber-500" : last ? "bg-emerald-500" : "bg-muted-foreground"}`} />
+          <span key={p.root} className="flex items-center gap-1.5" title={last ? `Daily bars to ${last}` : "No data yet"}>
+            <i className={`inline-block size-1.5 rounded-full ${last ? "bg-emerald-500" : "bg-muted-foreground"}`} />
             {PRODUCT_LABEL[p.root]}
-            <span className="text-muted-foreground">{s?.state === "syncing" ? "updating…" : s?.state === "error" ? "update failed" : last || "no data"}</span>
+            <span className="text-muted-foreground">{last || "no data"}</span>
           </span>
         )
       })}

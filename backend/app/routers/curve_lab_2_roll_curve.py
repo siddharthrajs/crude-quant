@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_current_user
 from app.db.base import get_db
 from app.db.models import User
-from app.qh.products import PRODUCTS
+from app.market.products import PRODUCTS
 from app.routers.curve_lab_2 import STRATEGIES, Product, StrategyId
 
 router = APIRouter(prefix="/api/curve-lab-2", tags=["curve-lab-2"])

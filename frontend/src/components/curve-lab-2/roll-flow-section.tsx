@@ -2,27 +2,16 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import type { Data } from "plotly.js"
 import type { Theme } from "@/components/strategy-lab/plot"
 import { useAuth } from "@/hooks/use-auth"
-import {
-  getRollFlow,
-  getRollFlowOrders,
-  type RollFlow,
-  type RollFlowEvent,
-  type RollFlowOrders,
-  type RollFlowOrderSeries,
-  type RollFlowProduct,
-  type RollSection,
-} from "@/lib/curve-lab-2-api"
+import { getRollFlow, type RollFlow, type RollFlowEvent, type RollFlowProduct, type RollSection } from "@/lib/curve-lab-2-api"
 import { across, offsetLabel, quantile, type Series } from "@/lib/roll-transition"
 import { line, offsetLayout, offsets, type Built } from "./roll-chart-layout"
 import { ChartPanel } from "./roll-charts"
 import { fieldClass } from "./shared"
 
 // The Roll transition view's order-flow section (CL and Brent): who aggresses in the first four contracts, their
-// spreads and flies, around each expiry (backend: app/routers/curve_lab_2_roll_flow.py). Nothing is stored: all-order
-// flow comes live from QH daily bars for every roll; order sizes (large, block, settlement window) need time and
-// sales, which the API fetches in the background for the roll and instrument on screen (minutes per roll) while
-// this polls. Rolls fetched before (since the API started) form the comparison for those measures.
-// The instruments are fixed per roll -- N .. N+3 and the spreads and flies between them -- on the roll view's
+// spreads and flies, around each expiry (backend: app/routers/curve_lab_2_roll_flow.py). All-order flow comes from the
+// daily bars in Postgres for every roll; only outrights carry buy and sell volume, so a spread or fly shows its price
+// and open interest but no flow. The instruments are fixed per roll -- N .. N+3 and the spreads and flies between them -- on the roll view's
 // E-relative axis and sections. The last roll is the one still running.
 //
 // Charts: the chosen instrument's cumulative aggressor flow and its price change from the start of the pre-roll,
@@ -31,30 +20,23 @@ import { fieldClass } from "./shared"
 
 const STORAGE_KEY = "crude-quant-curve-lab-2-roll-flow"
 
-type Measure = "large" | "net" | "block" | "settle_net"
 type FlowHistory = "all" | "regime"
 
 interface Persisted {
   /** "<out>-<expiry>"; "" = the latest (the roll still running). */
   roll: string
   role: number
-  measure: Measure
   history: FlowHistory
 }
 
-const DEFAULTS: Persisted = { roll: "", role: 4, measure: "large", history: "all" }
-
-const MEASURES: Record<Measure, { label: string; title: string }> = {
-  large: { label: "Large orders", title: "Net aggressor lots of large orders (see the thresholds below)" },
-  net: { label: "All orders", title: "Net aggressor lots, every order" },
-  block: { label: "Block-size", title: "Net aggressor lots of the biggest orders" },
-  settle_net: { label: "Settle window", title: "Net aggressor lots inside the settlement window" },
-}
+const DEFAULTS: Persisted = { roll: "", role: 0, history: "all" }
 
 function loadPersisted(): Persisted {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Persisted>) } : DEFAULTS
+    if (!raw) return DEFAULTS
+    const saved = JSON.parse(raw) as Partial<Persisted>
+    return { roll: saved.roll ?? DEFAULTS.roll, role: saved.role ?? DEFAULTS.role, history: saved.history ?? DEFAULTS.history }
   } catch {
     return DEFAULTS
   }
@@ -78,34 +60,6 @@ function useRollFlow(token: string | null, product: RollFlowProduct) {
     return () => ctl.abort()
   }, [token, product])
   return { data: res.key === product ? res.data : null, error: res.key === product ? res.error : null, loading: res.key !== product }
-}
-
-const ORDERS_POLL_MS = 5000
-
-/** Order-size flow of one role, polled while the API is still fetching the requested roll's days. */
-function useRollFlowOrders(token: string | null, product: RollFlowProduct, expiry: string | null, role: number) {
-  const key = `${product}|${expiry}|${role}`
-  const [res, setRes] = useState<{ key: string; data: RollFlowOrders | null; error: string | null }>({ key: "", data: null, error: null })
-  useEffect(() => {
-    if (!token || !expiry) return
-    const ctl = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const load = () =>
-      getRollFlowOrders(token, product, expiry, role, ctl.signal)
-        .then((data) => {
-          setRes({ key, data, error: null })
-          if (data.status.queued > 0) timer = setTimeout(load, ORDERS_POLL_MS)
-        })
-        .catch((e: unknown) => {
-          if (!ctl.signal.aborted) setRes({ key, data: null, error: e instanceof Error ? e.message : "Request failed" })
-        })
-    void load()
-    return () => {
-      ctl.abort()
-      clearTimeout(timer)
-    }
-  }, [token, product, expiry, role, key])
-  return { data: res.key === key ? res.data : null, error: res.key === key ? res.error : null }
 }
 
 /** Running sum from offset `from` on (null before it, and on days with no data). */
@@ -188,25 +142,15 @@ export function RollFlowSection({ product }: { product: RollFlowProduct }) {
   const sections = useMemo(() => (data?.sections ?? []).filter((s) => s.id !== "early"), [data])
   const anchor = sections.find((s) => s.id === "pre")?.from ?? -win
   const role = Math.min(state.role, (data?.roles.length ?? 1) - 1)
-  const kind = data?.roles[role]?.kind ?? "spread"
-  const orders = useRollFlowOrders(token, product, selected?.expiry ?? null, role)
-  const ordersBy = useMemo(() => new Map((orders.data?.events ?? []).map((o) => [o.expiry, o])), [orders.data])
-  /** The role's daily series of a measure: all orders from the daily bars, the rest from time and sales fetched so far. */
-  const seriesOf = useCallback(
-    (e: RollFlowEvent, m: Measure | "lots"): Series => {
-      if (m === "net" || m === "lots") return e[m][role]
-      return ordersBy.get(e.expiry)?.[m as keyof Omit<RollFlowOrderSeries, "expiry">] ?? e.dates.map(() => null)
-    },
-    [ordersBy, role],
-  )
-  const hasMeasure = useCallback((e: RollFlowEvent) => state.measure === "net" || ordersBy.has(e.expiry), [state.measure, ordersBy])
+  const kind = data?.roles[role]?.kind ?? "outright"
+  /** The role's daily flow series; null for a spread or fly, which carry no buy and sell volume. */
+  const seriesOf = useCallback((e: RollFlowEvent, m: "net" | "lots"): Series | null => e[m][role] ?? null, [role])
   const past = useMemo(
-    () => events.filter((e) => e !== selected && !e.live && hasMeasure(e) && (state.history === "all" || (selected && e.back === selected.back))),
-    [events, selected, state.history, hasMeasure],
+    () => events.filter((e) => e !== selected && !e.live && (state.history === "all" || (selected && e.back === selected.back))),
+    [events, selected, state.history],
   )
   const x = useMemo(() => offsets(win), [win])
-  const st = orders.data?.status
-  const revision = `${product}|${selected ? keyOf(selected) : ""}|${role}|${state.measure}|${state.history}|${data?.coverage.days ?? 0}|${st?.done ?? 0}|${ordersBy.size}`
+  const revision = `${product}|${selected ? keyOf(selected) : ""}|${role}|${state.history}|${data?.coverage.days ?? 0}`
   const code = selected?.codes[role] ?? ""
 
   const band = useCallback(
@@ -229,11 +173,12 @@ export function RollFlowSection({ product }: { product: RollFlowProduct }) {
 
   const buildFlow = useCallback(
     (t: Theme): Built => {
-      if (!selected) return { data: [], layout: {} }
-      const pick = (e: RollFlowEvent) => cumulative(seriesOf(e, state.measure), win, anchor)
-      return band(t, past.map(pick), pick(selected), ",.0f", "lots")
+      const own = selected && seriesOf(selected, "net")
+      if (!selected || !own) return { data: [], layout: {} }
+      const pastFlow = past.map((e) => seriesOf(e, "net")).filter((s): s is Series => s !== null)
+      return band(t, pastFlow.map((s) => cumulative(s, win, anchor)), cumulative(own, win, anchor), ",.0f", "lots")
     },
-    [selected, past, state.measure, win, anchor, band, seriesOf],
+    [selected, past, win, anchor, band, seriesOf],
   )
 
   const buildPx = useCallback(
@@ -247,37 +192,33 @@ export function RollFlowSection({ product }: { product: RollFlowProduct }) {
 
   const table = useMemo(() => {
     if (!selected) return []
+    const sumOf = (s: Series | null, sec: RollSection) => (s ? sumOver(s, win, sec) : { days: 0, sum: null })
     return sections.map((sec) => {
-      const lots = sumOver(selected.lots[role], win, sec)
-      const net = sumOver(selected.net[role], win, sec).sum
-      const large = sumOver(seriesOf(selected, "large"), win, sec).sum
-      const block = sumOver(seriesOf(selected, "block"), win, sec).sum
-      const settle = sumOver(seriesOf(selected, "settle_net"), win, sec).sum
-      const measured = sumOver(seriesOf(selected, state.measure), win, sec).sum
-      const others = past.map((e) => sumOver(seriesOf(e, state.measure), win, sec).sum).filter((v): v is number => v !== null)
+      const lots = sumOf(seriesOf(selected, "lots"), sec)
+      const net = sumOf(seriesOf(selected, "net"), sec).sum
+      const others = past.map((e) => sumOf(seriesOf(e, "net"), sec).sum).filter((v): v is number => v !== null)
       return {
         sec,
         days: lots.days,
         perDay: lots.sum === null ? null : lots.sum / lots.days,
         imbalance: lots.sum && net !== null ? net / lots.sum : null,
-        large,
-        block,
-        settle,
+        net,
         dPx: changeOver(selected.px[role], win, sec),
         dOi: role < 4 ? changeOver(selected.oi[role], win, sec) : null,
         median: quantile(others, 0.5),
-        rank: rank(measured, others),
+        rank: rank(net, others),
         n: others.length,
       }
     })
-  }, [selected, sections, role, win, past, state.measure, seriesOf])
+  }, [selected, sections, role, win, past, seriesOf])
 
   const riskMap = useMemo(() => {
     if (!selected) return null
     const rows = [0, 1, 2, 3].map((i) =>
       sections.map((sec) => {
         const dOi = changeOver(selected.oi[i], win, sec)
-        const net = sumOver(selected.net[i], win, sec).sum
+        const flow = selected.net[i]
+        const net = flow ? sumOver(flow, win, sec).sum : null
         return { dOi, net, label: riskLabel(dOi, net) }
       }),
     )
@@ -296,7 +237,7 @@ export function RollFlowSection({ product }: { product: RollFlowProduct }) {
     const id = data.roles[i].id
     return id.replace(/N\+3|N\+2|N\+1|N/g, (m) => legs[m === "N" ? 0 : Number(m.slice(2))])
   }
-  const size = data.size[kind]
+  const hasFlow = selected.net[role] != null
 
   return (
     <section className="flex flex-col gap-2 rounded-md border border-border p-2">
@@ -323,21 +264,6 @@ export function RollFlowSection({ product }: { product: RollFlowProduct }) {
             ))}
           </select>
         </label>
-        <div className="flex overflow-hidden rounded-md border border-input" role="radiogroup" aria-label="Flow measure">
-          {(Object.keys(MEASURES) as Measure[]).map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={state.measure === m}
-              title={MEASURES[m].title}
-              onClick={() => patch({ measure: m })}
-              className={`h-7 px-2.5 text-xs ${state.measure === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-            >
-              {MEASURES[m].label}
-            </button>
-          ))}
-        </div>
         <div className="flex overflow-hidden rounded-md border border-input" role="radiogroup" aria-label="Past rolls">
           {(["all", "regime"] as const).map((h) => (
             <button
@@ -355,33 +281,15 @@ export function RollFlowSection({ product }: { product: RollFlowProduct }) {
       </div>
 
       <p className="text-[11px] text-muted-foreground">
-        All-order flow from QH daily bars, {data.coverage.first ?? "–"} → {data.coverage.last ?? "–"}; {past.length} past rolls to compare. Large, block
-        and settlement-window flow come from time and sales (from {data.coverage.orders_from}), fetched live for the roll and instrument on screen and
-        compared with rolls fetched earlier. {kind}: large ≥ {size.large} lots, block ≥ {size.block} lots per aggressor order. Regular screen trades only:
-        implied, block and trade-at-settlement volume are not in the feed, so open interest is the measure of risk actually moved. Positive = aggressive
-        buyers (for a spread, buying the front leg).
+        All-order flow from the daily bars, {data.coverage.first ?? "–"} → {data.coverage.last ?? "–"}; {past.length} past rolls to compare. Only outrights
+        carry buy and sell volume, so a spread or fly shows its price and open interest without flow. Regular screen trades only: implied, block and
+        trade-at-settlement volume are not in the bars, so open interest is the measure of risk actually moved. Positive = aggressive buyers.
       </p>
-      <p className="text-[11px]" aria-live="polite">
-        {orders.error ? (
-          <span className="text-destructive">Order sizes: {orders.error}</span>
-        ) : !st ? (
-          <span className="text-muted-foreground">Order sizes for {code}: asking the API…</span>
-        ) : st.queued > 0 ? (
-          <span>
-            Order sizes for {code}: fetching time and sales, {st.done} of {st.total} days loaded
-            <span className="text-muted-foreground"> (about {Math.ceil((st.queued * (kind === "outright" ? 30 : kind === "spread" ? 12 : 6)) / 60)} min left; it keeps going if you leave)</span>
-          </span>
-        ) : (
-          <span className="text-muted-foreground">
-            Order sizes for {code}: {st.done} of {st.total} days loaded{st.failed ? `, ${st.failed} failed (reopen to retry)` : ""}
-            {st.total === 0 ? " (this roll is before time and sales start)" : ""}.
-          </span>
-        )}
-      </p>
+      {!hasFlow && <p className="text-[11px] text-muted-foreground">{code} is a {kind}: no aggressor flow for it, only price and open interest.</p>}
 
       <div className="grid gap-2 xl:grid-cols-2">
         <ChartPanel
-          title={`Cumulative flow: ${MEASURES[state.measure].label.toLowerCase()} · ${code}`}
+          title={`Cumulative flow: all orders · ${code}`}
           sub={`net aggressor lots from the pre-roll (${offsetLabel(anchor)})`}
           build={buildFlow}
           revision={`flow|${revision}`}
@@ -393,7 +301,7 @@ export function RollFlowSection({ product }: { product: RollFlowProduct }) {
         <section className="min-w-0 rounded-md border border-border p-2 text-xs">
           <div className="mb-1 flex flex-wrap items-baseline gap-x-3">
             <span className="font-semibold">Section flow · {code}</span>
-            <span className="text-muted-foreground">this roll; rank and median of {MEASURES[state.measure].label.toLowerCase()} against past rolls</span>
+            <span className="text-muted-foreground">this roll; rank and median of net aggressor flow against past rolls</span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse font-mono text-xs tabular-nums">
@@ -403,13 +311,11 @@ export function RollFlowSection({ product }: { product: RollFlowProduct }) {
                   <th className="px-2 text-right font-normal" title="Days with data">Days</th>
                   <th className="px-2 text-right font-normal">Lots/day</th>
                   <th className="px-2 text-right font-normal" title="Net aggressor lots / lots traded">Imbal.</th>
-                  <th className="px-2 text-right font-normal">Large</th>
-                  <th className="px-2 text-right font-normal">Block</th>
-                  <th className="px-2 text-right font-normal" title="Net inside the settlement window">Settle</th>
+                  <th className="px-2 text-right font-normal" title="Net aggressor lots">Net</th>
                   <th className="px-2 text-right font-normal">Δ px</th>
                   {role < 4 && <th className="px-2 text-right font-normal">Δ OI</th>}
-                  <th className="px-2 text-right font-normal" title="Median of past rolls, chosen measure">Past med.</th>
-                  <th className="pl-2 text-right font-normal" title="Share of past rolls below this one, chosen measure">Rank</th>
+                  <th className="px-2 text-right font-normal" title="Median of past rolls, net flow">Past med.</th>
+                  <th className="pl-2 text-right font-normal" title="Share of past rolls below this one, net flow">Rank</th>
                 </tr>
               </thead>
               <tbody>
@@ -423,9 +329,7 @@ export function RollFlowSection({ product }: { product: RollFlowProduct }) {
                       <td className="px-2 text-right">{r.days || "–"}</td>
                       <td className="px-2 text-right">{plain(r.perDay)}</td>
                       <td className="px-2 text-right">{r.imbalance === null ? "–" : `${fmt(r.imbalance * 100, 1)}%`}</td>
-                      <td className="px-2 text-right">{fmt(r.large)}</td>
-                      <td className="px-2 text-right">{fmt(r.block)}</td>
-                      <td className="px-2 text-right">{fmt(r.settle)}</td>
+                      <td className="px-2 text-right">{fmt(r.net)}</td>
                       <td className="px-2 text-right">{fmt(r.dPx, 2)}</td>
                       {role < 4 && <td className="px-2 text-right">{fmt(r.dOi)}</td>}
                       <td className="px-2 text-right text-muted-foreground">{fmt(r.median)}</td>

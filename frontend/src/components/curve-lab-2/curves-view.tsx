@@ -13,7 +13,7 @@ import {
   type CurveLab2Strategy,
   strategyText,
 } from "@/lib/curve-lab-2-api"
-import { CURVE_CONVENTION } from "@/lib/curve-series"
+import { CURVE_CONVENTION } from "@/lib/conventions"
 import { FullscreenPanel } from "./fullscreen-panel"
 import { RelativeCharts, type RelBands, type RelSeries, type RelView } from "./relative-charts"
 import { DayScrubber } from "./day-scrubber"

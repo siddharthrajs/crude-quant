@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useMemo } from "react"
 import { PnlByProductChart } from "@/components/positions/pnl-by-product-chart"
 import { PnlEquityCurveChart } from "@/components/positions/pnl-equity-curve-chart"
 import { PnlHistogram } from "@/components/positions/pnl-histogram"
@@ -6,42 +6,7 @@ import { ProductPieChart } from "@/components/positions/product-pie-chart"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { directionClass, directionOf } from "@/hooks/use-flash"
 import { formatSignedUsd } from "@/lib/format"
-import { livePnl, LIVE_FIELD } from "@/lib/position-pricing"
 import type { JournalEntry, Position } from "@/lib/positions-api"
-import type { RowStore } from "@/lib/row-store"
-import type { Tick } from "@/lib/ticks"
-
-/** Sum of every open position's live P&L, recomputed once per animation frame off the shared tick store. */
-function useLiveTotal(positions: Position[], tickStore: RowStore<Tick>): number | null {
-  const [total, setTotal] = useState<number | null>(null)
-  const positionsRef = useRef(positions)
-  useEffect(() => {
-    positionsRef.current = positions
-  })
-
-  useEffect(() => {
-    let raf = 0
-    const step = () => {
-      const open = positionsRef.current.filter((p) => p.status === "open")
-      let sum = 0
-      let resolved = true
-      for (const p of open) {
-        const pnl = livePnl(p.legs, p.side, p.size, p.average_price, LIVE_FIELD, tickStore)
-        if (pnl === null) {
-          resolved = false
-          break
-        }
-        sum += pnl
-      }
-      setTotal(resolved ? sum : null)
-      raf = requestAnimationFrame(step)
-    }
-    raf = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(raf)
-  }, [tickStore])
-
-  return total
-}
 
 function StatCard({ label, value, baseline = 0, format }: { label: string; value: number | null; baseline?: number; format: (v: number) => string }) {
   return (
@@ -91,16 +56,13 @@ function TradeQualityCard({ journal }: { journal: JournalEntry[] }) {
 export interface InsightsPanelProps {
   positions: Position[]
   journal: JournalEntry[]
-  tickStore: RowStore<Tick>
 }
 
-/** The book's KPI column: live/realized/total P&L and win rate, open exposure by product, and
+/** The book's KPI column: realized P&L and win rate, open exposure by product, and
  * several cuts of this book's closed-trade history -- its overall shape, by product, and over time.
  * Lives to the right of the positions grid, filling whatever width the grid doesn't need. */
-export function InsightsPanel({ positions, journal, tickStore }: InsightsPanelProps) {
-  const liveTotal = useLiveTotal(positions, tickStore)
+export function InsightsPanel({ positions, journal }: InsightsPanelProps) {
   const realizedTotal = useMemo(() => journal.reduce((sum, j) => sum + j.realized_pnl, 0), [journal])
-  const total = liveTotal === null ? null : liveTotal + realizedTotal
 
   const productSlices = useMemo(() => {
     const byProduct = new Map<string, number>()
@@ -127,9 +89,7 @@ export function InsightsPanel({ positions, journal, tickStore }: InsightsPanelPr
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto pr-1">
       <div className="grid grid-cols-2 gap-2">
-        <StatCard label="Live P&L" value={liveTotal} format={usd} />
         <StatCard label="Realized P&L" value={realizedTotal} format={usd} />
-        <StatCard label="Total P&L" value={total} format={usd} />
         <TradeQualityCard journal={journal} />
       </div>
 

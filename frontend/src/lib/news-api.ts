@@ -1,6 +1,6 @@
 // CNS news squawk. `GET /api/news` backfills the recent headlines; `/ws/news` then pushes each new one the
 // moment Postgres NOTIFYs it (see backend/app/news.py). Headlines land in a tradecn alert store, so the panel is
-// the Alerts components over a newest-first view. Same reconnect-with-backoff shape as `useTickStream`.
+// the Alerts components over a newest-first view. Reconnects with backoff after a drop.
 
 import { useEffect, useRef, useState } from "react"
 import { API_URL, WS_URL } from "@/lib/api"

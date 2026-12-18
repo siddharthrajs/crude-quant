@@ -127,8 +127,8 @@ export interface RollEvents {
 export const getRollEvents = (token: string, q: { product: CurveLab2Product; strategy: CurveLab2Strategy }, signal?: AbortSignal) =>
   call<RollEvents>(token, `/api/curve-lab-2/roll-events?${new URLSearchParams(q)}`, { signal })
 
-// Roll order flow (backend/app/routers/curve_lab_2_roll_flow.py): aggressor flow from QH time and sales in the first
-// four contracts, their spreads and flies, on the roll view's axis. CL and Brent only.
+// Roll order flow (backend/app/routers/curve_lab_2_roll_flow.py): aggressor flow from the daily bars in Postgres for the
+// first four contracts, their spreads and flies, on the roll view's axis. CL and Brent only.
 
 export type RollFlowProduct = "CL" | "CO"
 export type RollFlowKind = "outright" | "spread" | "fly"
@@ -145,10 +145,11 @@ export interface RollFlowEvent {
   dates: (string | null)[]
   /** One code per role, in `roles` order. */
   codes: string[]
-  /** Per role, per offset, from QH daily bars: lots traded. Null before the bars carry buy and sell volume. */
-  lots: Daily[]
-  /** Aggressor buys minus sells, lots. */
-  net: Daily[]
+  /** Per role, per offset, from the daily bars: lots traded. Null for spreads and flies (only outrights carry buy and
+   * sell volume), and on days before the bars carry it. */
+  lots: (Daily | null)[]
+  /** Aggressor buys minus sells, lots; null where `lots` is. */
+  net: (Daily | null)[]
   /** Settlement (spreads and flies from their legs). */
   px: Daily[]
   /** Open interest of N .. N+3. */
@@ -162,37 +163,13 @@ export interface RollFlow {
   crossover: number
   sections: RollSection[]
   roles: { id: string; kind: RollFlowKind }[]
-  size: Record<RollFlowKind, { large: number; block: number }>
-  /** Days with daily-bar flow; order sizes (time and sales) exist from `orders_from`. */
-  coverage: { first: string | null; last: string | null; days: number; orders_from: string }
+  /** Days with daily-bar flow. */
+  coverage: { first: string | null; last: string | null; days: number }
   events: RollFlowEvent[]
 }
 
 export const getRollFlow = (token: string, product: RollFlowProduct, signal?: AbortSignal) =>
   call<RollFlow>(token, `/api/curve-lab-2/roll-flow?${new URLSearchParams({ product })}`, { signal })
-
-/** One roll's order-size flow for one role, per offset, from time and sales (fetched live, kept in API memory). */
-export interface RollFlowOrderSeries {
-  expiry: string
-  /** Net of orders of at least size[kind].large lots. */
-  large: Daily
-  /** Net of orders of at least size[kind].block lots. */
-  block: Daily
-  /** Net inside the settlement window. */
-  settle_net: Daily
-  sweeps: Daily
-}
-
-export interface RollFlowOrders {
-  code: string
-  /** The requested roll's days: fetched, still queued, failed. Poll while queued > 0. */
-  status: { total: number; done: number; queued: number; failed: number }
-  /** Every roll with any of this role's days fetched so far. */
-  events: RollFlowOrderSeries[]
-}
-
-export const getRollFlowOrders = (token: string, product: RollFlowProduct, expiry: string, role: number, signal?: AbortSignal) =>
-  call<RollFlowOrders>(token, `/api/curve-lab-2/roll-flow/orders?${new URLSearchParams({ product, expiry, role: String(role) })}`, { signal })
 
 // Distribution (backend/app/routers/curve_lab_2_distribution.py). Strategies are QH codes: generic CL1-2, running CLZ26-F27.
 

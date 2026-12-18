@@ -13,19 +13,11 @@ export interface DDContract {
   last_bar: string
 }
 
-export interface DDSyncStatus {
-  state: "idle" | "syncing" | "ok" | "error"
-  last_sync: string | null
-  last_trade_date: string | null
-  error: string | null
-}
-
 export interface DDMeta {
   products: { root: DDProduct; label: string }[]
   contracts: Record<DDProduct, DDContract[]>
   max_slot: number
   horizons: number[]
-  sync: Record<DDProduct, DDSyncStatus>
 }
 
 export interface DDLeg {

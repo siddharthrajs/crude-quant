@@ -7,7 +7,7 @@ settlement days (W = 21) with the same contracts on every day:
   in        the strategy from N+1 (N+1 is c2 before E, c1 after), e.g. spread N+1 - N+2
   out       the strategy from N, up to E (it ends when N expires)
   px        outright settlements of N (to E), N+1, N+2
-  oi        open interest of N (to E), N+1, N+2, from qh_settlements.oi (QH /common/dailymarketdata)
+  oi        open interest of N (to E), N+1, N+2, from qh_settlements.oi
   L         settlement days from E to N+1's own expiry; null while N+1 is still trading. The incoming series stop
             the day before that expiry, so N+1's own expiry day never enters the statistics.
   back      the curve was in backwardation (N above N+1) at the start of the window
@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_current_user
 from app.db.base import get_db
 from app.db.models import User
-from app.qh.products import PRODUCTS
+from app.market.products import PRODUCTS
 from app.routers.curve_lab_2 import STRATEGIES, Product, StrategyId
 
 router = APIRouter(prefix="/api/curve-lab-2", tags=["curve-lab-2"])

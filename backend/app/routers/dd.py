@@ -1,9 +1,9 @@
-"""Strategy Lab DD tab: a target strategy's distribution under range filters on base strategies (app/qh/dd.py).
+"""Strategy Lab DD tab: a target strategy's distribution under range filters on base strategies (app/market/dd.py).
 
-  GET  /api/dd/meta   products, each product's contracts (for RD legs), generic slot range, QH sync state
+  GET  /api/dd/meta   products, each product's contracts (for RD legs), generic slot range
   POST /api/dd/run    price the strategies, apply the filters, return the target's distributions
 
-Data: QH daily bars in Postgres, kept current by app/qh/sync.py.
+Data: daily bars in Postgres (qh_daily_bars), loaded by a separate job.
 """
 
 import asyncio
@@ -18,9 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_current_user
 from app.db.base import get_db
 from app.db.models import User
-from app.qh import dd, sync
-from app.qh.curve import get_curves
-from app.qh.products import PRODUCTS
+from app.market import dd
+from app.market.curve import get_curves
+from app.market.products import PRODUCTS
 
 router = APIRouter(prefix="/api/dd", tags=["dd"])
 
@@ -88,7 +88,6 @@ async def meta(db: AsyncSession = Depends(get_db), _: User = Depends(get_current
         "contracts": contracts,
         "max_slot": MAX_SLOT,
         "horizons": list(dd.HORIZONS),
-        "sync": sync.status,
     }
 
 
@@ -101,7 +100,7 @@ async def run(body: RunIn, db: AsyncSession = Depends(get_db), _: User = Depends
     products = {leg.product for s in body.strategies for leg in s.legs}
     curves = await get_curves(db, products)
     if any(len(c.days) == 0 for c in curves.values()):
-        raise HTTPException(status_code=503, detail="QH daily data is still loading; try again shortly")
+        raise HTTPException(status_code=503, detail="Daily data is still loading; try again shortly")
     strategies = [
         dd.Strategy(
             id=s.id,

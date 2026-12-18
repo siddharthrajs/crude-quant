@@ -1,7 +1,7 @@
-"""The products pulled from QH, their QH codes and expiry rules.
+"""The products in the market data tables, their contract codes and expiry rules.
 
-QH codes are the root plus month code and two-digit year: CLZ26, COF27, WTCLCOZ26. WTCLCO (WTI minus Brent,
-"CLBZZ" on the desk) is listed on ICE and expires with Brent: QH gives WTCLCOZ26 the Brent Dec-26 expiry.
+Contract codes are the root plus month code and two-digit year: CLZ26, COF27, WTCLCOZ26. WTCLCO (WTI minus Brent,
+"CLBZZ" on the desk) is listed on ICE and expires with Brent: WTCLCOZ26 has the Brent Dec-26 expiry.
 """
 
 from dataclasses import dataclass
@@ -23,5 +23,5 @@ PRODUCTS: dict[str, QhProduct] = {
 
 
 def contract_code(root: str, key: int) -> str:
-    """QH code of the contract delivering in month ordinal `key` ('CLZ26')."""
+    """Code of the contract delivering in month ordinal `key` ('CLZ26')."""
     return f"{root}{key_code(key)}"

@@ -121,7 +121,7 @@ export function StrategyPanel({ strategies, tenors, onChange }: StrategyPanelPro
               </div>
             </div>
 
-            {/* One weight cell per outright in instruments.json, scrolling sideways when there are many. */}
+            {/* One weight cell per forward month, scrolling sideways when there are many. */}
             <div className="min-w-0 flex-1 overflow-x-auto">
               <div className="flex w-max gap-px">
                 {months.map((tenor) => {

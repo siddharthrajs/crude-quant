@@ -1,8 +1,8 @@
-"""Daily curves for the Strategy Lab, read from qh_daily_bars (kept current by app/qh/sync.py).
+"""Daily curves for the Strategy Lab, read from qh_daily_bars in Postgres (loaded by a separate job).
 
 A product's curve is a [trading day x contract] grid:
   days      trading days (datetime64[D], ascending) -- weekdays on which the front contract traded
-  keys      contract month ordinals (app/quant/calendar.py), ascending; `codes` the QH codes beside them
+  keys      contract month ordinals (app/quant/calendar.py), ascending; `codes` the contract codes beside them
   expiry    each contract's last trading day
   close     session last trade (not settlement); NaN where the contract had no bar that day
   close_ff  close carried forward over days the contract did not trade, within its life (NaN before its first bar
@@ -10,9 +10,9 @@ A product's curve is a [trading day x contract] grid:
   volume    0 where the contract had no bar
 
 Generic slots come from the expiries: on day d, c1 is the first contract whose expiry is on or after d, c2 the
-next, and so on, so the slots roll the day after expiry (as QH's own CL1, CO1 and WTCLCO1 do).
+next, and so on, so the slots roll the day after expiry (as the exchange generics CL1, CO1 and WTCLCO1 do).
 
-Curves are cached in memory and reloaded when a sync has touched the product (max synced_at changes).
+Curves are cached in memory and reloaded when the loader has touched the product (max synced_at changes).
 """
 
 import asyncio
